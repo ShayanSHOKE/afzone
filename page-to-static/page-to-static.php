@@ -2,19 +2,19 @@
 /**
  * Plugin Name:  Page to Static | تبدیل سایت به استاتیک
  * Description:  کل سایت وردپرس (یا چند صفحه‌ی انتخابی) را به HTML/CSS/JS استاتیک تبدیل می‌کند و برای فرم‌ها و جستجو، بک‌اند سبک PHP می‌سازد.
- * Version:      2.4.0
+ * Version:      2.5.0
  * Requires PHP: 7.4
  * License:      GPL-2.0-or-later
  * Text Domain:  page-to-static
  */
-/*shayan*/
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
 define( 'PTS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PTS_URL', plugin_dir_url( __FILE__ ) );
-define( 'PTS_VER', '2.4.0' );
+define( 'PTS_VER', '2.5.0' );
 
 final class PTS_Plugin {
 
@@ -39,6 +39,8 @@ final class PTS_Plugin {
 	private $cur_out  = '';
 	private $home     = '';
 	private $flags    = [ 'forms' => false, 'search' => false ];
+	private $admin_pass = '';
+	private $ui_saved   = [];
 
 	public static function init() {
 		if ( null === self::$instance ) {
@@ -53,6 +55,7 @@ final class PTS_Plugin {
 		add_action( 'wp_ajax_pts_start', [ $this, 'ajax_start' ] );
 		add_action( 'wp_ajax_pts_step', [ $this, 'ajax_step' ] );
 		add_action( 'wp_ajax_pts_finish', [ $this, 'ajax_finish' ] );
+		add_action( 'wp_ajax_pts_diag', [ $this, 'ajax_diag' ] );
 		add_action( 'admin_post_pts_download', [ $this, 'download_zip' ] );
 		add_filter( 'page_row_actions', [ $this, 'row_action' ], 10, 2 );
 		add_filter( 'show_admin_bar', [ $this, 'hide_admin_bar' ] );
@@ -91,6 +94,9 @@ final class PTS_Plugin {
 	}
 
 	private function opt_row( $name, $checked, $title, $desc ) {
+		if ( array_key_exists( $name, $this->ui_saved ) ) {
+			$checked = (bool) $this->ui_saved[ $name ];
+		}
 		printf(
 			'<label class="pts-opt"><input type="checkbox" name="%1$s" value="1"%2$s><span><strong>%3$s</strong><small>%4$s</small></span></label>',
 			esc_attr( $name ),
@@ -107,7 +113,12 @@ final class PTS_Plugin {
 		$sel    = isset( $_GET['page_id'] ) ? absint( $_GET['page_id'] ) : 0; // phpcs:ignore
 		$types  = array_diff_key( get_post_types( [ 'public' => true ], 'objects' ), [ 'attachment' => 1 ] );
 		$pages  = get_pages( [ 'post_status' => [ 'publish', 'draft', 'private' ] ] );
-		$pt_chk = $sel ? [] : [ 'page' ];
+		$saved          = get_user_meta( get_current_user_id(), 'pts_last_opts', true );
+		$this->ui_saved = is_array( $saved ) ? $saved : [];
+		$pt_chk         = $sel ? [] : ( isset( $this->ui_saved['types'] ) && is_array( $this->ui_saved['types'] ) ? $this->ui_saved['types'] : [ 'page' ] );
+		$val            = function ( $k, $d = '' ) {
+			return isset( $this->ui_saved[ $k ] ) && is_scalar( $this->ui_saved[ $k ] ) ? (string) $this->ui_saved[ $k ] : $d;
+		};
 		$host   = (string) wp_parse_url( home_url(), PHP_URL_HOST );
 		$counts = [];
 		foreach ( $types as $slug => $obj ) {
@@ -192,7 +203,7 @@ final class PTS_Plugin {
 						?>
 						<label class="pts-field" for="pts-domain">
 							<strong>دامنه‌ی سایت نهایی (اختیاری)</strong>
-							<input type="url" id="pts-domain" name="domain" dir="ltr" placeholder="https://example.com">
+							<input type="url" id="pts-domain" name="domain" dir="ltr" placeholder="https://example.com" value="<?php echo esc_attr( $val( 'domain' ) ); ?>">
 							<small>canonical، og:url و sitemap.xml با این دامنه ساخته می‌شود.</small>
 						</label>
 					</div>
@@ -204,7 +215,7 @@ final class PTS_Plugin {
 						?>
 						<label class="pts-field" for="pts-email">
 							<strong>ایمیل دریافت پیام‌ها</strong>
-							<input type="email" id="pts-email" name="email" dir="ltr" value="<?php echo esc_attr( get_option( 'admin_email' ) ); ?>">
+							<input type="email" id="pts-email" name="email" dir="ltr" value="<?php echo esc_attr( $val( 'email', (string) get_option( 'admin_email' ) ) ); ?>">
 							<small>بعداً در backend/config.php قابل تغییر است.</small>
 						</label>
 						<?php
@@ -221,11 +232,11 @@ final class PTS_Plugin {
 					<div class="pts-grid3">
 						<label class="pts-field">
 							<strong>هزینه‌ی ارسال ثابت</strong>
-							<input type="number" name="ship_flat" min="0" step="any" value="0" dir="ltr">
+							<input type="number" name="ship_flat" min="0" step="any" value="<?php echo esc_attr( $val( 'ship_flat', '0' ) ); ?>" dir="ltr">
 						</label>
 						<label class="pts-field">
 							<strong>ارسال رایگان از مبلغ</strong>
-							<input type="number" name="ship_free" min="0" step="any" value="0" dir="ltr">
+							<input type="number" name="ship_free" min="0" step="any" value="<?php echo esc_attr( $val( 'ship_free', '0' ) ); ?>" dir="ltr">
 							<small>۰ یعنی غیرفعال</small>
 						</label>
 						<label class="pts-field">
@@ -237,6 +248,13 @@ final class PTS_Plugin {
 					<p class="pts-note">قیمت نهایی سمت سرور از catalog.json محاسبه می‌شود. مالیات، کد تخفیف، حساب کاربری و محصولات گروهی/خارجی پشتیبانی نمی‌شوند.</p>
 				</div>
 				<?php endif; ?>
+
+				<div class="pts-card">
+					<h2>🩺 بررسی سلامت سرور <small style="font-weight:400;color:#5b6b64">(اختیاری)</small></h2>
+					<p class="pts-note" style="margin-top:0">قبل از اولین تبدیل، یا وقتی خطا می‌گیرید، اجرا کنید: دسترسی سرور به سایت، حافظه، زمان اجرا و افزونه‌های مزاحم را نشان می‌دهد.</p>
+					<p><button type="button" class="button" id="pts-diag">اجرای بررسی</button></p>
+					<ul class="pts-diag" id="pts-diag-out"></ul>
+				</div>
 
 				<div class="pts-actions">
 					<div class="pts-summary"><span id="pts-estimate">—</span></div>
@@ -266,6 +284,9 @@ final class PTS_Plugin {
 					<div><b id="pts-r-errors">0</b><span>خطا</span></div>
 				</div>
 				<p><a class="button button-primary button-hero" id="pts-dl" href="#">دانلود ZIP</a></p>
+				<div id="pts-r-admin" class="pts-note" style="display:none;margin:0 0 14px">
+					<b>پنل مدیریت سفارش‌ها و پیام‌ها:</b> آدرس <code dir="ltr">/backend/admin.php</code> · رمز ورود (فقط همین یک‌بار نمایش داده می‌شود): <code id="pts-admin-pass" dir="ltr" style="font-size:15px;user-select:all"></code>
+				</div>
 				<p class="pts-note">دانلود خودکار شروع می‌شود. لینک بالا فقط یک بار کار می‌کند و بعد فایل موقت پاک می‌شود. جزئیات خطاها در <code>export-report.txt</code> داخل ZIP است.</p>
 			</div>
 
@@ -314,6 +335,23 @@ final class PTS_Plugin {
 			'merchant'   => substr( (string) preg_replace( '~[^A-Za-z0-9-]~', '', (string) wp_unslash( $_POST['merchant'] ?? '' ) ), 0, 40 ),
 			'domain'     => untrailingslashit( esc_url_raw( trim( wp_unslash( $_POST['domain'] ?? '' ) ) ) ),
 		];
+		// Remember the choices for next time (the Zarinpal merchant code is deliberately not stored).
+		update_user_meta( get_current_user_id(), 'pts_last_opts', [
+			'types'        => $types,
+			'include_home' => $home,
+			'external'     => $this->opt['external'],
+			'clean'        => $this->opt['clean'],
+			'strip_js'     => $this->opt['strip_js'],
+			'index_html'   => $this->opt['index_html'],
+			'forms'        => $this->opt['forms'],
+			'search'       => $this->opt['search'],
+			'archives'     => $this->opt['archives'],
+			'shop'         => $this->opt['shop'],
+			'email'        => $this->opt['email'],
+			'domain'       => $this->opt['domain'],
+			'ship_flat'    => $this->opt['ship_flat'],
+			'ship_free'    => $this->opt['ship_free'],
+		] );
 
 		$this->release_session();
 		// Preflight: the server must be able to request its own front page (loopback).
@@ -422,6 +460,74 @@ final class PTS_Plugin {
 		] );
 	}
 
+	public function ajax_diag() {
+		$this->guard();
+		$this->release_session();
+		$rows = [];
+		$add  = function ( $label, $status, $detail ) use ( &$rows ) {
+			$rows[] = [ 'label' => $label, 'status' => $status, 'detail' => $detail ];
+		};
+
+		$add( 'نسخه‌ی PHP', version_compare( PHP_VERSION, '7.4', '>=' ) ? 'ok' : 'bad', PHP_VERSION . ( version_compare( PHP_VERSION, '7.4', '>=' ) ? '' : ' — نسخه‌ی ۷٫۴ یا بالاتر لازم است' ) );
+		$zip = class_exists( 'ZipArchive' );
+		$add( 'افزونه‌ی ZipArchive', $zip ? 'ok' : 'bad', $zip ? 'فعال است' : 'برای ساخت ZIP لازم است؛ از پشتیبانی هاست بخواهید فعالش کند' );
+		$add( 'cURL', function_exists( 'curl_init' ) ? 'ok' : 'warn', function_exists( 'curl_init' ) ? 'فعال است' : 'فعال نیست؛ دانلودها کندتر یا ناپایدار می‌شوند' );
+
+		$mem_s = (string) ini_get( 'memory_limit' );
+		$mem   = '-1' === $mem_s ? -1 : (int) wp_convert_hr_to_bytes( $mem_s );
+		$add( 'حافظه‌ی PHP', ( -1 === $mem || $mem >= 134217728 ) ? 'ok' : ( $mem >= 67108864 ? 'warn' : 'bad' ), $mem_s . ( ( -1 === $mem || $mem >= 134217728 ) ? '' : ' — حداقل ۱۲۸M پیشنهاد می‌شود' ) );
+
+		$t = (int) ini_get( 'max_execution_time' );
+		$add( 'زمان اجرای PHP', ( 0 === $t || $t >= 30 ) ? 'ok' : ( $t >= 20 ? 'warn' : 'bad' ), ( 0 === $t ? 'نامحدود' : $t . ' ثانیه' ) . ' (هر مرحله‌ی افزونه حدود ۱۲ ثانیه است)' );
+
+		$base = $this->jobs_base();
+		$test = $base . '/.write-test-' . wp_generate_password( 6, false, false );
+		$can  = false !== @file_put_contents( $test, 'x' );
+		if ( $can ) {
+			@unlink( $test );
+		}
+		$add( 'نوشتن در پوشه‌ی uploads', $can ? 'ok' : 'bad', $can ? 'مجاز است' : 'افزونه نمی‌تواند فایل موقت بسازد؛ سطح دسترسی پوشه‌ی wp-content/uploads را بررسی کنید' );
+
+		$free = function_exists( 'disk_free_space' ) ? @disk_free_space( $base ) : false;
+		if ( false !== $free ) {
+			$add( 'فضای آزاد دیسک', $free >= 209715200 ? 'ok' : 'warn', size_format( $free ) . ( $free >= 209715200 ? '' : ' — ممکن است برای سایت‌های بزرگ کم باشد' ) );
+		}
+
+		$t0   = microtime( true );
+		$home = $this->fetch_page( home_url( '/' ), 20 );
+		$dt   = round( microtime( true ) - $t0, 1 );
+		if ( is_wp_error( $home ) ) {
+			$add( 'دسترسی سرور به صفحه‌ی اصلی سایت', 'bad', $home->get_error_message() . ' — اگر سایت پشت Cloudflare/آروان‌کلود، رمز HTTP یا حالت تعمیر است یا دامنه از داخل هاست resolve نمی‌شود، خروجی گرفته نمی‌شود' );
+		} else {
+			$maint = false !== stripos( $home, 'maintenance' ) && strlen( $home ) < 20000;
+			$add( 'دسترسی سرور به صفحه‌ی اصلی سایت', ( $dt < 6 && ! $maint ) ? 'ok' : 'warn', 'پاسخ در ' . $dt . ' ثانیه' . ( $maint ? ' — شبیه صفحه‌ی «حالت تعمیر» است؛ آن را برای مدیران غیرفعال کنید' : ( $dt >= 6 ? ' — کند است؛ تبدیل طولانی می‌شود' : '' ) ) );
+		}
+
+		$active = implode( ' ', array_map( 'strval', (array) get_option( 'active_plugins', [] ) ) );
+		$risky  = [
+			'wp-rocket'                => 'WP Rocket',
+			'maintenance'              => 'Maintenance',
+			'all-in-one-wp-security'   => 'All In One WP Security',
+			'wordfence'                => 'Wordfence',
+			'better-wp-security'       => 'iThemes Security',
+			'sucuri'                   => 'Sucuri',
+			'wps-hide-login'           => 'WPS Hide Login',
+		];
+		$found = [];
+		foreach ( $risky as $slug => $name ) {
+			if ( false !== stripos( $active, $slug ) ) {
+				$found[] = $name;
+			}
+		}
+		$add( 'افزونه‌های امنیتی/کش', $found ? 'warn' : 'ok', $found ? implode( '، ', $found ) . ' — اگر تبدیل با خطا مواجه شد، درخواست‌های داخلی سرور را در این افزونه‌ها مستثنا کنید' : 'موردی پیدا نشد' );
+
+		if ( function_exists( 'wc_get_page_id' ) ) {
+			$c = wp_count_posts( 'product' );
+			$add( 'ووکامرس', 'info', 'فعال است — ' . ( isset( $c->publish ) ? (int) $c->publish : 0 ) . ' محصول منتشرشده' );
+		}
+		wp_send_json_success( [ 'rows' => $rows ] );
+	}
+
 	public function ajax_finish() {
 		$this->guard();
 		$this->release_session();
@@ -462,6 +568,7 @@ final class PTS_Plugin {
 			'forms'  => (int) $this->st['forms'],
 			'assets' => count( $this->map ) - count( $this->st['failed'] ),
 			'failed' => count( $this->log ),
+			'admin_password' => $this->admin_pass,
 		] );
 	}
 
@@ -1469,7 +1576,10 @@ final class PTS_Plugin {
 				'data_file'   => 'submissions-' . wp_generate_password( 24, false, false ) . '.jsonl',
 				'rate_limit'  => 5,
 				'rate_window' => 600,
+				'lang'        => substr( (string) get_locale(), 0, 2 ),
 			];
+			$this->admin_pass  = wp_generate_password( 12, false, false );
+			$cfg['admin_hash'] = password_hash( $this->admin_pass, PASSWORD_DEFAULT );
 			if ( $shop ) {
 				$cfg['orders_file']       = 'orders-' . wp_generate_password( 24, false, false ) . '.jsonl';
 				$cfg['currency']          = (string) get_woocommerce_currency();
@@ -1484,6 +1594,9 @@ final class PTS_Plugin {
 			$this->put( 'backend/.htaccess', '<FilesMatch "^(config|lib)\.php$">' . "\n" . $deny . "</FilesMatch>\n" );
 			$this->put( 'backend/data/.htaccess', $deny );
 			$this->put( 'backend/data/index.html', '' );
+			$this->put( 'backend/lib.php', $this->tpl( 'lib.php.tpl' ) );
+			$this->put( 'backend/admin.php', $this->tpl( 'admin.php.tpl' ) );
+			$notes[] = 'admin';
 		}
 
 		// Form backend.
@@ -1514,7 +1627,7 @@ final class PTS_Plugin {
 				$urls .= '  <url><loc>' . esc_url( $this->opt['domain'] . '/' . $this->encode_path( $path ) ) . "</loc></url>\n";
 			}
 			$this->put( 'sitemap.xml', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" . $urls . "</urlset>\n" );
-			$this->put( 'robots.txt', "User-agent: *\nAllow: /\nSitemap: " . $this->opt['domain'] . "/sitemap.xml\n" );
+			$this->put( 'robots.txt', "User-agent: *\nAllow: /\nDisallow: /backend/\nSitemap: " . $this->opt['domain'] . "/sitemap.xml\n" );
 		}
 
 		$this->put( 'README.txt', $this->readme( $notes ) );
@@ -1615,7 +1728,6 @@ final class PTS_Plugin {
 
 	private function write_shop() {
 		$this->put( 'catalog.json', wp_json_encode( $this->st['catalog'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
-		$this->put( 'backend/lib.php', $this->tpl( 'lib.php.tpl' ) );
 		$this->put( 'backend/order.php', $this->tpl( 'order.php.tpl' ) );
 		$this->put( 'backend/payment-callback.php', $this->tpl( 'payment-callback.php.tpl' ) );
 		$this->put( 'assets/js/pts-shop.js', $this->tpl( 'pts-shop.js' ) );
@@ -1642,6 +1754,12 @@ final class PTS_Plugin {
 			$t .= "- سفارش‌ها به ایمیل می‌آیند و در backend/data/orders-*.jsonl هم ذخیره می‌شوند.\n";
 			$t .= "- پرداخت آنلاین فقط با زرین‌پال و فقط وقتی مرچنت‌کد وارد شده باشد و واحد پول سایت تومان یا ریال باشد فعال است. قبل از راه‌اندازی عمومی حتماً با یک مبلغ کم آزمایش کنید.\n";
 			$t .= "- مالیات، روش‌های ارسال پیچیده، کد تخفیف، حساب کاربری و محصولات گروهی/خارجی پشتیبانی نمی‌شوند. هزینه‌ی ارسال ثابت در backend/config.php قابل تغییر است.\n";
+		}
+		if ( in_array( 'admin', $notes, true ) ) {
+			$t .= "\nپنل مدیریت\n-----------\n";
+			$t .= "- آدرس: /backend/admin.php (دیدن سفارش‌ها و پیام‌ها و تغییر وضعیت سفارش). رمز ورود فقط یک‌بار در پایان تبدیل داخل داشبورد افزونه نمایش داده می‌شود و در این ZIP ذخیره نشده است.\n";
+			$t .= "- برای تغییر رمز، با password_hash یک هش جدید بسازید و مقدار admin_hash را در backend/config.php عوض کنید.\n";
+			$t .= "- حتماً از HTTPS استفاده کنید.\n";
 		}
 		if ( in_array( 'search', $notes, true ) ) {
 			$t .= "\nجستجو\n------\nجستجو داخل مرورگر با فایل search-index.json انجام می‌شود و به سرور نیاز ندارد.\n";

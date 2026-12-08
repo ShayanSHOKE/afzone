@@ -133,6 +133,45 @@
 
 	el.cancel.addEventListener('click', function () { cancelled = true; });
 
+	// Server health check
+	var diagBtn = $('pts-diag'), diagOut = $('pts-diag-out');
+	function diagRow(status, label, detail) {
+		var li = document.createElement('li');
+		var i = document.createElement('i');
+		i.className = 'pts-d-' + status;
+		i.textContent = status === 'ok' ? '\u2713' : (status === 'warn' ? '!' : (status === 'bad' ? '\u2717' : 'i'));
+		var d = document.createElement('div');
+		var b = document.createElement('b');
+		b.textContent = label;
+		d.appendChild(b);
+		if (detail) {
+			var sp = document.createElement('span');
+			sp.textContent = detail;
+			d.appendChild(sp);
+		}
+		li.appendChild(i);
+		li.appendChild(d);
+		diagOut.appendChild(li);
+	}
+	if (diagBtn && diagOut) {
+		diagBtn.addEventListener('click', function () {
+			diagBtn.disabled = true;
+			diagOut.textContent = '';
+			diagRow('info', 'در حال بررسی...', '');
+			send('pts_diag', new FormData(), 0)
+				.then(function (r) {
+					diagOut.textContent = '';
+					if (!r.success) { diagRow('bad', 'خطا', String(r.data)); return; }
+					r.data.rows.forEach(function (x) { diagRow(x.status, x.label, x.detail); });
+				})
+				.catch(function (err) {
+					diagOut.textContent = '';
+					diagRow('bad', 'بررسی انجام نشد', err && err.message ? err.message : String(err));
+				})
+				.then(function () { diagBtn.disabled = false; });
+		});
+	}
+
 	form.addEventListener('submit', async function (e) {
 		e.preventDefault();
 		cancelled = false;
@@ -197,6 +236,11 @@
 			el.rForms.textContent = fa(r.data.forms);
 			el.rErrors.textContent = fa(r.data.failed);
 			el.rErrors.parentNode.className = r.data.failed > 0 ? 'has-errors' : '';
+			var adm = $('pts-r-admin');
+			if (adm && r.data.admin_password) {
+				$('pts-admin-pass').textContent = r.data.admin_password;
+				adm.style.display = '';
+			}
 			el.dl.href = r.data.url;
 			el.result.style.display = '';
 			el.result.scrollIntoView({ behavior: 'smooth', block: 'center' });

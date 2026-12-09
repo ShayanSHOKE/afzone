@@ -236,6 +236,14 @@
 			el.rForms.textContent = fa(r.data.forms);
 			el.rErrors.textContent = fa(r.data.failed);
 			el.rErrors.parentNode.className = r.data.failed > 0 ? 'has-errors' : '';
+			var ex = $('pts-r-extra');
+			if (ex) {
+				var bits = [];
+				if (r.data.unlinked > 0) { bits.push(fa(r.data.unlinked) + ' لینک داخلی به صفحه‌هایی اشاره می‌کنند که خروجی نگرفتند (فهرست در export-report.txt)'); }
+				if (r.data.saved > 0) { bits.push('کاهش حجم با کوچک‌سازی: ' + fa(Math.round(r.data.saved / 1024)) + ' کیلوبایت'); }
+				ex.textContent = bits.join(' · ');
+				ex.style.display = bits.length ? '' : 'none';
+			}
 			var adm = $('pts-r-admin');
 			if (adm && r.data.admin_password) {
 				$('pts-admin-pass').textContent = r.data.admin_password;

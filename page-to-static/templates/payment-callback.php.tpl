@@ -39,7 +39,7 @@ if ( ! $order || '' === $authority || ( $order['authority'] ?? '' ) !== $authori
 
 $orderRef = htmlspecialchars( $id );
 
-if ( ! empty( $order['paid'] ) ) {
+if ( 'paid' === $order['status'] ) {
 	pts_result_page( true, $fa ? 'پرداخت انجام شده' : 'Already paid', ( $fa ? 'سفارش شما قبلاً ثبت شده است. شماره سفارش: ' : 'Your order is already confirmed. Order number: ' ) . '<b>' . $orderRef . '</b>', $home, $fa );
 }
 

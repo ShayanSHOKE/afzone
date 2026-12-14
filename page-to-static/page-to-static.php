@@ -2,7 +2,7 @@
 /**
  * Plugin Name:  Page to Static | تبدیل سایت به استاتیک
  * Description:  کل سایت وردپرس (یا چند صفحه‌ی انتخابی) را به HTML/CSS/JS استاتیک تبدیل می‌کند و برای فرم‌ها و جستجو، بک‌اند سبک PHP می‌سازد.
- * Version:      2.6.0
+ * Version:      2.3.0
  * Requires PHP: 7.4
  * License:      GPL-2.0-or-later
  * Text Domain:  page-to-static
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'PTS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PTS_URL', plugin_dir_url( __FILE__ ) );
-define( 'PTS_VER', '2.6.0' );
+define( 'PTS_VER', '2.3.0' );
 
 final class PTS_Plugin {
 
@@ -39,8 +39,6 @@ final class PTS_Plugin {
 	private $cur_out  = '';
 	private $home     = '';
 	private $flags    = [ 'forms' => false, 'search' => false ];
-	private $admin_pass = '';
-	private $ui_saved   = [];
 
 	public static function init() {
 		if ( null === self::$instance ) {
@@ -55,7 +53,6 @@ final class PTS_Plugin {
 		add_action( 'wp_ajax_pts_start', [ $this, 'ajax_start' ] );
 		add_action( 'wp_ajax_pts_step', [ $this, 'ajax_step' ] );
 		add_action( 'wp_ajax_pts_finish', [ $this, 'ajax_finish' ] );
-		add_action( 'wp_ajax_pts_diag', [ $this, 'ajax_diag' ] );
 		add_action( 'admin_post_pts_download', [ $this, 'download_zip' ] );
 		add_filter( 'page_row_actions', [ $this, 'row_action' ], 10, 2 );
 		add_filter( 'show_admin_bar', [ $this, 'hide_admin_bar' ] );
@@ -94,9 +91,6 @@ final class PTS_Plugin {
 	}
 
 	private function opt_row( $name, $checked, $title, $desc ) {
-		if ( array_key_exists( $name, $this->ui_saved ) ) {
-			$checked = (bool) $this->ui_saved[ $name ];
-		}
 		printf(
 			'<label class="pts-opt"><input type="checkbox" name="%1$s" value="1"%2$s><span><strong>%3$s</strong><small>%4$s</small></span></label>',
 			esc_attr( $name ),
@@ -113,12 +107,7 @@ final class PTS_Plugin {
 		$sel    = isset( $_GET['page_id'] ) ? absint( $_GET['page_id'] ) : 0; // phpcs:ignore
 		$types  = array_diff_key( get_post_types( [ 'public' => true ], 'objects' ), [ 'attachment' => 1 ] );
 		$pages  = get_pages( [ 'post_status' => [ 'publish', 'draft', 'private' ] ] );
-		$saved          = get_user_meta( get_current_user_id(), 'pts_last_opts', true );
-		$this->ui_saved = is_array( $saved ) ? $saved : [];
-		$pt_chk         = $sel ? [] : ( isset( $this->ui_saved['types'] ) && is_array( $this->ui_saved['types'] ) ? $this->ui_saved['types'] : [ 'page' ] );
-		$val            = function ( $k, $d = '' ) {
-			return isset( $this->ui_saved[ $k ] ) && is_scalar( $this->ui_saved[ $k ] ) ? (string) $this->ui_saved[ $k ] : $d;
-		};
+		$pt_chk = $sel ? [] : [ 'page' ];
 		$host   = (string) wp_parse_url( home_url(), PHP_URL_HOST );
 		$counts = [];
 		foreach ( $types as $slug => $obj ) {
@@ -130,7 +119,7 @@ final class PTS_Plugin {
 
 			<div class="pts-hero">
 				<div>
-					<h1>تبدیل سایت به استاتیک <span class="pts-ver">v<?php echo esc_html( PTS_VER ); ?></span></h1>
+					<h1>تبدیل سایت به استاتیک</h1>
 					<p>خروجی کامل HTML/CSS/JS از <bdi><?php echo esc_html( $host ); ?></bdi> همراه با بک‌اند سبک برای فرم‌ها و جستجو</p>
 				</div>
 				<div class="pts-stats">
@@ -200,12 +189,10 @@ final class PTS_Plugin {
 						$this->opt_row( 'clean', true, 'حذف زواید وردپرس', 'emoji، wp-json، generator و لینک‌های غیرضروری head حذف شوند.' );
 						$this->opt_row( 'strip_js', false, 'حذف اسکریپت‌های سایت', 'خروجی کاملاً ثابت؛ منو، اسلایدر و انیمیشن‌ها کار نمی‌کنند.' );
 						$this->opt_row( 'index_html', false, 'لینک‌ها با index.html', 'برای باز کردن آفلاین از روی فایل. روی هاست لازم نیست.' );
-						$this->opt_row( 'deploy', true, 'آماده‌سازی برای انتشار', 'ساخت 404.html هم‌قالب سایت، فایل .htaccess (فشرده‌سازی، کش، امنیت) و _headers برای Netlify و Cloudflare Pages.' );
-						$this->opt_row( 'minify', false, 'کوچک‌سازی HTML و CSS', 'کامنت‌ها و فاصله‌های اضافه حذف می‌شود. جاوااسکریپت عمداً دست‌نخورده می‌ماند.' );
 						?>
 						<label class="pts-field" for="pts-domain">
 							<strong>دامنه‌ی سایت نهایی (اختیاری)</strong>
-							<input type="url" id="pts-domain" name="domain" dir="ltr" placeholder="https://example.com" value="<?php echo esc_attr( $val( 'domain' ) ); ?>">
+							<input type="url" id="pts-domain" name="domain" dir="ltr" placeholder="https://example.com">
 							<small>canonical، og:url و sitemap.xml با این دامنه ساخته می‌شود.</small>
 						</label>
 					</div>
@@ -217,7 +204,7 @@ final class PTS_Plugin {
 						?>
 						<label class="pts-field" for="pts-email">
 							<strong>ایمیل دریافت پیام‌ها</strong>
-							<input type="email" id="pts-email" name="email" dir="ltr" value="<?php echo esc_attr( $val( 'email', (string) get_option( 'admin_email' ) ) ); ?>">
+							<input type="email" id="pts-email" name="email" dir="ltr" value="<?php echo esc_attr( get_option( 'admin_email' ) ); ?>">
 							<small>بعداً در backend/config.php قابل تغییر است.</small>
 						</label>
 						<?php
@@ -234,11 +221,11 @@ final class PTS_Plugin {
 					<div class="pts-grid3">
 						<label class="pts-field">
 							<strong>هزینه‌ی ارسال ثابت</strong>
-							<input type="number" name="ship_flat" min="0" step="any" value="<?php echo esc_attr( $val( 'ship_flat', '0' ) ); ?>" dir="ltr">
+							<input type="number" name="ship_flat" min="0" step="any" value="0" dir="ltr">
 						</label>
 						<label class="pts-field">
 							<strong>ارسال رایگان از مبلغ</strong>
-							<input type="number" name="ship_free" min="0" step="any" value="<?php echo esc_attr( $val( 'ship_free', '0' ) ); ?>" dir="ltr">
+							<input type="number" name="ship_free" min="0" step="any" value="0" dir="ltr">
 							<small>۰ یعنی غیرفعال</small>
 						</label>
 						<label class="pts-field">
@@ -250,13 +237,6 @@ final class PTS_Plugin {
 					<p class="pts-note">قیمت نهایی سمت سرور از catalog.json محاسبه می‌شود. مالیات، کد تخفیف، حساب کاربری و محصولات گروهی/خارجی پشتیبانی نمی‌شوند.</p>
 				</div>
 				<?php endif; ?>
-
-				<div class="pts-card">
-					<h2>🩺 بررسی سلامت سرور <small style="font-weight:400;color:#5b6b64">(اختیاری)</small></h2>
-					<p class="pts-note" style="margin-top:0">قبل از اولین تبدیل، یا وقتی خطا می‌گیرید، اجرا کنید: دسترسی سرور به سایت، حافظه، زمان اجرا و افزونه‌های مزاحم را نشان می‌دهد.</p>
-					<p><button type="button" class="button" id="pts-diag">اجرای بررسی</button></p>
-					<ul class="pts-diag" id="pts-diag-out"></ul>
-				</div>
 
 				<div class="pts-actions">
 					<div class="pts-summary"><span id="pts-estimate">—</span></div>
@@ -286,10 +266,6 @@ final class PTS_Plugin {
 					<div><b id="pts-r-errors">0</b><span>خطا</span></div>
 				</div>
 				<p><a class="button button-primary button-hero" id="pts-dl" href="#">دانلود ZIP</a></p>
-				<div id="pts-r-extra" class="pts-note" style="display:none;margin:0 0 14px"></div>
-				<div id="pts-r-admin" class="pts-note" style="display:none;margin:0 0 14px">
-					<b>پنل مدیریت سفارش‌ها و پیام‌ها:</b> آدرس <code dir="ltr">/backend/admin.php</code> · رمز ورود (فقط همین یک‌بار نمایش داده می‌شود): <code id="pts-admin-pass" dir="ltr" style="font-size:15px;user-select:all"></code>
-				</div>
 				<p class="pts-note">دانلود خودکار شروع می‌شود. لینک بالا فقط یک بار کار می‌کند و بعد فایل موقت پاک می‌شود. جزئیات خطاها در <code>export-report.txt</code> داخل ZIP است.</p>
 			</div>
 
@@ -332,33 +308,12 @@ final class PTS_Plugin {
 			'search'     => ! empty( $_POST['search'] ),
 			'email'      => $email ? $email : get_option( 'admin_email' ),
 			'archives'   => ! empty( $_POST['archives'] ),
-			'deploy'     => ! empty( $_POST['deploy'] ),
-			'minify'     => ! empty( $_POST['minify'] ),
 			'shop'       => ! empty( $_POST['shop'] ) && function_exists( 'wc_get_page_id' ),
 			'ship_flat'  => max( 0, (float) wp_unslash( $_POST['ship_flat'] ?? 0 ) ),
 			'ship_free'  => max( 0, (float) wp_unslash( $_POST['ship_free'] ?? 0 ) ),
 			'merchant'   => substr( (string) preg_replace( '~[^A-Za-z0-9-]~', '', (string) wp_unslash( $_POST['merchant'] ?? '' ) ), 0, 40 ),
 			'domain'     => untrailingslashit( esc_url_raw( trim( wp_unslash( $_POST['domain'] ?? '' ) ) ) ),
 		];
-		// Remember the choices for next time (the Zarinpal merchant code is deliberately not stored).
-		update_user_meta( get_current_user_id(), 'pts_last_opts', [
-			'types'        => $types,
-			'include_home' => $home,
-			'external'     => $this->opt['external'],
-			'clean'        => $this->opt['clean'],
-			'strip_js'     => $this->opt['strip_js'],
-			'index_html'   => $this->opt['index_html'],
-			'forms'        => $this->opt['forms'],
-			'search'       => $this->opt['search'],
-			'archives'     => $this->opt['archives'],
-			'deploy'       => $this->opt['deploy'],
-			'minify'       => $this->opt['minify'],
-			'shop'         => $this->opt['shop'],
-			'email'        => $this->opt['email'],
-			'domain'       => $this->opt['domain'],
-			'ship_flat'    => $this->opt['ship_flat'],
-			'ship_free'    => $this->opt['ship_free'],
-		] );
 
 		$this->release_session();
 		// Preflight: the server must be able to request its own front page (loopback).
@@ -467,74 +422,6 @@ final class PTS_Plugin {
 		] );
 	}
 
-	public function ajax_diag() {
-		$this->guard();
-		$this->release_session();
-		$rows = [];
-		$add  = function ( $label, $status, $detail ) use ( &$rows ) {
-			$rows[] = [ 'label' => $label, 'status' => $status, 'detail' => $detail ];
-		};
-
-		$add( 'نسخه‌ی PHP', version_compare( PHP_VERSION, '7.4', '>=' ) ? 'ok' : 'bad', PHP_VERSION . ( version_compare( PHP_VERSION, '7.4', '>=' ) ? '' : ' — نسخه‌ی ۷٫۴ یا بالاتر لازم است' ) );
-		$zip = class_exists( 'ZipArchive' );
-		$add( 'افزونه‌ی ZipArchive', $zip ? 'ok' : 'bad', $zip ? 'فعال است' : 'برای ساخت ZIP لازم است؛ از پشتیبانی هاست بخواهید فعالش کند' );
-		$add( 'cURL', function_exists( 'curl_init' ) ? 'ok' : 'warn', function_exists( 'curl_init' ) ? 'فعال است' : 'فعال نیست؛ دانلودها کندتر یا ناپایدار می‌شوند' );
-
-		$mem_s = (string) ini_get( 'memory_limit' );
-		$mem   = '-1' === $mem_s ? -1 : (int) wp_convert_hr_to_bytes( $mem_s );
-		$add( 'حافظه‌ی PHP', ( -1 === $mem || $mem >= 134217728 ) ? 'ok' : ( $mem >= 67108864 ? 'warn' : 'bad' ), $mem_s . ( ( -1 === $mem || $mem >= 134217728 ) ? '' : ' — حداقل ۱۲۸M پیشنهاد می‌شود' ) );
-
-		$t = (int) ini_get( 'max_execution_time' );
-		$add( 'زمان اجرای PHP', ( 0 === $t || $t >= 30 ) ? 'ok' : ( $t >= 20 ? 'warn' : 'bad' ), ( 0 === $t ? 'نامحدود' : $t . ' ثانیه' ) . ' (هر مرحله‌ی افزونه حدود ۱۲ ثانیه است)' );
-
-		$base = $this->jobs_base();
-		$test = $base . '/.write-test-' . wp_generate_password( 6, false, false );
-		$can  = false !== @file_put_contents( $test, 'x' );
-		if ( $can ) {
-			@unlink( $test );
-		}
-		$add( 'نوشتن در پوشه‌ی uploads', $can ? 'ok' : 'bad', $can ? 'مجاز است' : 'افزونه نمی‌تواند فایل موقت بسازد؛ سطح دسترسی پوشه‌ی wp-content/uploads را بررسی کنید' );
-
-		$free = function_exists( 'disk_free_space' ) ? @disk_free_space( $base ) : false;
-		if ( false !== $free ) {
-			$add( 'فضای آزاد دیسک', $free >= 209715200 ? 'ok' : 'warn', size_format( $free ) . ( $free >= 209715200 ? '' : ' — ممکن است برای سایت‌های بزرگ کم باشد' ) );
-		}
-
-		$t0   = microtime( true );
-		$home = $this->fetch_page( home_url( '/' ), 20 );
-		$dt   = round( microtime( true ) - $t0, 1 );
-		if ( is_wp_error( $home ) ) {
-			$add( 'دسترسی سرور به صفحه‌ی اصلی سایت', 'bad', $home->get_error_message() . ' — اگر سایت پشت Cloudflare/آروان‌کلود، رمز HTTP یا حالت تعمیر است یا دامنه از داخل هاست resolve نمی‌شود، خروجی گرفته نمی‌شود' );
-		} else {
-			$maint = false !== stripos( $home, 'maintenance' ) && strlen( $home ) < 20000;
-			$add( 'دسترسی سرور به صفحه‌ی اصلی سایت', ( $dt < 6 && ! $maint ) ? 'ok' : 'warn', 'پاسخ در ' . $dt . ' ثانیه' . ( $maint ? ' — شبیه صفحه‌ی «حالت تعمیر» است؛ آن را برای مدیران غیرفعال کنید' : ( $dt >= 6 ? ' — کند است؛ تبدیل طولانی می‌شود' : '' ) ) );
-		}
-
-		$active = implode( ' ', array_map( 'strval', (array) get_option( 'active_plugins', [] ) ) );
-		$risky  = [
-			'wp-rocket'                => 'WP Rocket',
-			'maintenance'              => 'Maintenance',
-			'all-in-one-wp-security'   => 'All In One WP Security',
-			'wordfence'                => 'Wordfence',
-			'better-wp-security'       => 'iThemes Security',
-			'sucuri'                   => 'Sucuri',
-			'wps-hide-login'           => 'WPS Hide Login',
-		];
-		$found = [];
-		foreach ( $risky as $slug => $name ) {
-			if ( false !== stripos( $active, $slug ) ) {
-				$found[] = $name;
-			}
-		}
-		$add( 'افزونه‌های امنیتی/کش', $found ? 'warn' : 'ok', $found ? implode( '، ', $found ) . ' — اگر تبدیل با خطا مواجه شد، درخواست‌های داخلی سرور را در این افزونه‌ها مستثنا کنید' : 'موردی پیدا نشد' );
-
-		if ( function_exists( 'wc_get_page_id' ) ) {
-			$c = wp_count_posts( 'product' );
-			$add( 'ووکامرس', 'info', 'فعال است — ' . ( isset( $c->publish ) ? (int) $c->publish : 0 ) . ' محصول منتشرشده' );
-		}
-		wp_send_json_success( [ 'rows' => $rows ] );
-	}
-
 	public function ajax_finish() {
 		$this->guard();
 		$this->release_session();
@@ -575,9 +462,6 @@ final class PTS_Plugin {
 			'forms'  => (int) $this->st['forms'],
 			'assets' => count( $this->map ) - count( $this->st['failed'] ),
 			'failed' => count( $this->log ),
-			'admin_password' => $this->admin_pass,
-			'unlinked' => count( (array) ( $this->st['unlinked'] ?? [] ) ),
-			'saved'    => (int) ( $this->st['saved'] ?? 0 ),
 		] );
 	}
 
@@ -780,10 +664,6 @@ final class PTS_Plugin {
 				}
 			}
 		}
-		if ( ! empty( $this->opt['deploy'] ) ) {
-			// A themed 404 page for static hosts (not part of the link index).
-			$pages['404.html'] = [ 'url' => home_url( '/pts-404-' . wp_generate_password( 8, false, false ) . '/' ), 'out' => '404.html', 'role' => '404' ];
-		}
 		return [ array_values( $pages ), $index ];
 	}
 
@@ -849,29 +729,20 @@ final class PTS_Plugin {
 		$d              = dirname( $page['out'] );
 		$this->cur_dir  = '.' === $d ? '' : $d;
 
-		$is404 = '404' === ( $page['role'] ?? '' );
-		$raw   = $this->fetch_page( $page['url'], 30, $is404 );
+		$raw = $this->fetch_page( $page['url'] );
 		if ( is_wp_error( $raw ) ) {
-			if ( $is404 ) {
-				return true; // optional page: the theme did not return a real 404
-			}
 			$this->log[] = 'PAGE FAILED ' . $page['url'] . ' — ' . $raw->get_error_message();
 			return $raw->get_error_message();
 		}
 
 		$role = $page['role'] ?? '';
-		if ( $is404 ) {
-			$html = $this->rootify( $this->process_html( $raw ) );
-			$html = preg_replace( '#</head>#i', '<meta name="robots" content="noindex">' . "\n" . '</head>', $html, 1 ) ?? $html;
+		if ( $role ) {
+			$raw = $this->replace_shop_block( $raw, $role );
 		} else {
-			if ( $role ) {
-				$raw = $this->replace_shop_block( $raw, $role );
-			} else {
-				$this->collect_search( $raw );
-			}
-			$this->discover_pagination( $raw );
-			$html = $this->process_html( $raw );
+			$this->collect_search( $raw );
 		}
+		$this->discover_pagination( $raw );
+		$html = $this->process_html( $raw );
 
 		$full = $this->out . '/' . $page['out'];
 		wp_mkdir_p( dirname( $full ) );
@@ -965,7 +836,7 @@ final class PTS_Plugin {
 		);
 	}
 
-	private function fetch_page( $url, $timeout = 30, $accept_404 = false ) {
+	private function fetch_page( $url, $timeout = 30 ) {
 		$cookies = [];
 		foreach ( $_COOKIE as $k => $v ) { // phpcs:ignore
 			// Forward only WordPress login cookies (never PHP sessions or WooCommerce carts).
@@ -986,7 +857,7 @@ final class PTS_Plugin {
 			return $res;
 		}
 		$code = (int) wp_remote_retrieve_response_code( $res );
-		if ( 200 !== $code && ! ( $accept_404 && 404 === $code ) ) {
+		if ( 200 !== $code ) {
 			return new WP_Error( 'http', 'کد پاسخ: ' . $code );
 		}
 		return wp_remote_retrieve_body( $res );
@@ -1163,7 +1034,7 @@ final class PTS_Plugin {
 		$html = $this->rx(
 			'#(<style\b[^>]*>)(.*?)(</style>)#is',
 			function ( $m ) use ( $page, $cd ) {
-				return $m[1] . $this->min_css( $this->process_css( $m[2], $page, $cd ) ) . $m[3];
+				return $m[1] . $this->process_css( $m[2], $page, $cd ) . $m[3];
 			},
 			$html
 		);
@@ -1193,133 +1064,7 @@ final class PTS_Plugin {
 		foreach ( $keep as $k => $v ) {
 			$html = str_replace( $k, $this->opt['domain'] ? $this->swap_domain( $v ) : $v, $html );
 		}
-		return $this->min_html( $html );
-	}
-
-	/** Remember internal links that point to pages which were not exported. */
-	private function note_unlinked( $abs ) {
-		$p = wp_parse_url( $abs );
-		if ( empty( $p['host'] ) || strtolower( $p['host'] ) !== strtolower( (string) wp_parse_url( $this->home, PHP_URL_HOST ) ) ) {
-			return;
-		}
-		$path = (string) ( $p['path'] ?? '/' );
-		if ( preg_match( '~^/(?:wp-|feed|xmlrpc|comments)|\.(?:xml|json|php|pdf|zip|jpe?g|png|gif|webp|avif|svg|css|js|mp4|docx?|xlsx?)$~i', $path ) ) {
-			return;
-		}
-		$key = $p['host'] . $path;
-		if ( isset( $this->st['unlinked'][ $key ] ) ) {
-			$this->st['unlinked'][ $key ]['n']++;
-		} elseif ( count( (array) ( $this->st['unlinked'] ?? [] ) ) < 200 ) {
-			$this->st['unlinked'][ $key ] = [ 'n' => 1, 'from' => $this->cur_out ];
-		}
-	}
-
-	/** Make relative references root-absolute: 404.html is served from any depth. */
-	private function rootify( $html ) {
-		$html = $this->rx(
-			'#(\s(?:href|src|action|poster|data-src)\s*=\s*)(["\'])(.*?)\2#is',
-			function ( $m ) {
-				$v = $m[3];
-				if ( '' === $v || preg_match( '~^(?:[a-z][a-z0-9+.-]*:|//|/|\#|\?)~i', $v ) ) {
-					return $m[0];
-				}
-				return $m[1] . $m[2] . '/' . preg_replace( '~^\./~', '', $v ) . $m[2];
-			},
-			$html
-		);
-		$html = $this->rx(
-			'#(\ssrcset\s*=\s*)(["\'])(.*?)\2#is',
-			function ( $m ) {
-				return $m[1] . $m[2] . ( preg_replace( '~(^|,\s*)(?!/|https?:|data:)([^\s,]+)~', '$1/$2', $m[3] ) ?? $m[3] ) . $m[2];
-			},
-			$html
-		);
-		return preg_replace( '~url\((["\']?)(?!/|https?:|data:|\#)~i', 'url($1/', $html ) ?? $html;
-	}
-
-	private function note_saved( $before, $after ) {
-		if ( $before > $after ) {
-			$this->st['saved'] = (int) ( $this->st['saved'] ?? 0 ) + ( $before - $after );
-		}
-	}
-
-	private function min_css( $css ) {
-		if ( empty( $this->opt['minify'] ) ) {
-			return $css;
-		}
-		$before = strlen( $css );
-		$keep   = [];
-		// Protect strings and url(...) so their content is never touched.
-		$out = preg_replace_callback(
-			'~"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|url\([^)]*\)~i',
-			function ( $m ) use ( &$keep ) {
-				$k          = "\x01" . count( $keep ) . "\x02";
-				$keep[ $k ] = $m[0];
-				return $k;
-			},
-			$css
-		);
-		if ( null === $out ) {
-			return $css;
-		}
-		$out = preg_replace( '~/\*(?!\!).*?\*/~s', '', $out ) ?? $out;
-		$out = preg_replace( '~\s+~', ' ', $out ) ?? $out;
-		$out = preg_replace( '~\s*([{};,>])\s*~', '$1', $out ) ?? $out;
-		$out = preg_replace( '~:\s+~', ':', $out ) ?? $out;
-		$out = str_replace( ';}', '}', $out );
-		$out = trim( strtr( $out, $keep ) );
-		$this->note_saved( $before, strlen( $out ) );
-		return $out;
-	}
-
-	private function min_html( $html ) {
-		if ( empty( $this->opt['minify'] ) ) {
-			return $html;
-		}
-		$before = strlen( $html );
-		$keep   = [];
-		$out    = preg_replace_callback(
-			'#<(pre|textarea|script|style)\b.*?</\1>#is',
-			function ( $m ) use ( &$keep ) {
-				$k          = '<!--PTSMIN' . count( $keep ) . '-->';
-				$keep[ $k ] = $m[0];
-				return $k;
-			},
-			$html
-		);
-		if ( null === $out ) {
-			return $html;
-		}
-		$out = preg_replace( '#<!--(?!\[if|<!\[endif|PTSMIN|PTSKEEP).*?-->#s', '', $out ) ?? $out;
-		$out = preg_replace( '#[ \t]*\r?\n[ \t\r\n]*#', "\n", $out ) ?? $out;
-		$out = trim( strtr( $out, $keep ) );
-		$this->note_saved( $before, strlen( $out ) );
-		return $out;
-	}
-
-	private function htaccess() {
-		$nf = is_file( $this->out . '/404.html' ) ? "ErrorDocument 404 /404.html\n" : '';
-		return "# Generated by Page to Static (Apache). Safe to edit.\nOptions -Indexes\nDirectoryIndex index.html index.php\n" . $nf . "
-<IfModule mod_deflate.c>
-AddOutputFilterByType DEFLATE text/html text/css text/plain text/xml application/javascript application/json image/svg+xml font/ttf font/otf
-</IfModule>
-<IfModule mod_expires.c>
-ExpiresActive On
-ExpiresByType text/html \"access plus 0 seconds\"
-ExpiresByType text/css \"access plus 1 month\"
-ExpiresByType application/javascript \"access plus 1 month\"
-ExpiresByType image/jpeg \"access plus 6 months\"
-ExpiresByType image/png \"access plus 6 months\"
-ExpiresByType image/webp \"access plus 6 months\"
-ExpiresByType image/svg+xml \"access plus 6 months\"
-ExpiresByType font/woff2 \"access plus 1 year\"
-ExpiresByType font/woff \"access plus 1 year\"
-</IfModule>
-<IfModule mod_headers.c>
-Header set X-Content-Type-Options \"nosniff\"
-Header set Referrer-Policy \"strict-origin-when-cross-origin\"
-</IfModule>
-";
+		return $html;
 	}
 
 	private function clean( $html ) {
@@ -1399,7 +1144,6 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 		}
 		$target = $this->lookup( $abs );
 		if ( null === $target ) {
-			$this->note_unlinked( $abs );
 			return null;
 		}
 		if ( $target === $this->cur_out ) {
@@ -1680,7 +1424,7 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 
 		if ( 'css' === $type ) {
 			$body = preg_replace( '~/\*[#@]\s*sourceMappingURL=.*?\*/~', '', $body ) ?? $body;
-			$body = $this->min_css( $this->process_css( $body, $abs, dirname( $rel ) ) );
+			$body = $this->process_css( $body, $abs, dirname( $rel ) );
 		} elseif ( 'js' === $type ) {
 			$body = preg_replace( '~^\s*//[#@]\s*sourceMappingURL=.*$~m', '', $body ) ?? $body;
 		}
@@ -1725,10 +1469,7 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 				'data_file'   => 'submissions-' . wp_generate_password( 24, false, false ) . '.jsonl',
 				'rate_limit'  => 5,
 				'rate_window' => 600,
-				'lang'        => substr( (string) get_locale(), 0, 2 ),
 			];
-			$this->admin_pass  = wp_generate_password( 12, false, false );
-			$cfg['admin_hash'] = password_hash( $this->admin_pass, PASSWORD_DEFAULT );
 			if ( $shop ) {
 				$cfg['orders_file']       = 'orders-' . wp_generate_password( 24, false, false ) . '.jsonl';
 				$cfg['currency']          = (string) get_woocommerce_currency();
@@ -1743,9 +1484,6 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 			$this->put( 'backend/.htaccess', '<FilesMatch "^(config|lib)\.php$">' . "\n" . $deny . "</FilesMatch>\n" );
 			$this->put( 'backend/data/.htaccess', $deny );
 			$this->put( 'backend/data/index.html', '' );
-			$this->put( 'backend/lib.php', $this->tpl( 'lib.php.tpl' ) );
-			$this->put( 'backend/admin.php', $this->tpl( 'admin.php.tpl' ) );
-			$notes[] = 'admin';
 		}
 
 		// Form backend.
@@ -1776,14 +1514,7 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 				$urls .= '  <url><loc>' . esc_url( $this->opt['domain'] . '/' . $this->encode_path( $path ) ) . "</loc></url>\n";
 			}
 			$this->put( 'sitemap.xml', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" . $urls . "</urlset>\n" );
-			$this->put( 'robots.txt', "User-agent: *\nAllow: /\nDisallow: /backend/\nSitemap: " . $this->opt['domain'] . "/sitemap.xml\n" );
-		}
-
-		if ( ! empty( $this->opt['deploy'] ) ) {
-			$this->put( '.htaccess', $this->htaccess() );
-			$this->put( '_headers', "/assets/*\n  Cache-Control: public, max-age=2592000\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n" );
-			$this->put( '.nojekyll', '' );
-			$notes[] = 'deploy';
+			$this->put( 'robots.txt', "User-agent: *\nAllow: /\nSitemap: " . $this->opt['domain'] . "/sitemap.xml\n" );
 		}
 
 		$this->put( 'README.txt', $this->readme( $notes ) );
@@ -1794,17 +1525,9 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 			'Forms converted: ' . (int) $this->st['forms'],
 			'Products in catalog: ' . (int) ( $this->st['products'] ?? 0 ),
 			'Search entries: ' . count( $this->st['search'] ),
-			'Minify saved bytes: ' . (int) ( $this->st['saved'] ?? 0 ),
 			'',
 		];
 		$report = array_merge( $report, $this->log ? $this->log : [ 'No errors.' ] );
-		if ( ! empty( $this->st['unlinked'] ) ) {
-			$report[] = '';
-			$report[] = 'Internal links to pages that were NOT exported (they still point to the original site):';
-			foreach ( $this->st['unlinked'] as $u => $i ) {
-				$report[] = '  ' . $u . '  (' . (int) $i['n'] . ' links, first on ' . $i['from'] . ')';
-			}
-		}
 		$this->put( 'export-report.txt', implode( "\n", $report ) );
 	}
 
@@ -1892,6 +1615,7 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 
 	private function write_shop() {
 		$this->put( 'catalog.json', wp_json_encode( $this->st['catalog'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+		$this->put( 'backend/lib.php', $this->tpl( 'lib.php.tpl' ) );
 		$this->put( 'backend/order.php', $this->tpl( 'order.php.tpl' ) );
 		$this->put( 'backend/payment-callback.php', $this->tpl( 'payment-callback.php.tpl' ) );
 		$this->put( 'assets/js/pts-shop.js', $this->tpl( 'pts-shop.js' ) );
@@ -1918,18 +1642,6 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 			$t .= "- سفارش‌ها به ایمیل می‌آیند و در backend/data/orders-*.jsonl هم ذخیره می‌شوند.\n";
 			$t .= "- پرداخت آنلاین فقط با زرین‌پال و فقط وقتی مرچنت‌کد وارد شده باشد و واحد پول سایت تومان یا ریال باشد فعال است. قبل از راه‌اندازی عمومی حتماً با یک مبلغ کم آزمایش کنید.\n";
 			$t .= "- مالیات، روش‌های ارسال پیچیده، کد تخفیف، حساب کاربری و محصولات گروهی/خارجی پشتیبانی نمی‌شوند. هزینه‌ی ارسال ثابت در backend/config.php قابل تغییر است.\n";
-		}
-		if ( in_array( 'admin', $notes, true ) ) {
-			$t .= "\nپنل مدیریت\n-----------\n";
-			$t .= "- آدرس: /backend/admin.php (دیدن سفارش‌ها و پیام‌ها و تغییر وضعیت سفارش). رمز ورود فقط یک‌بار در پایان تبدیل داخل داشبورد افزونه نمایش داده می‌شود و در این ZIP ذخیره نشده است.\n";
-			$t .= "- برای تغییر رمز، با password_hash یک هش جدید بسازید و مقدار admin_hash را در backend/config.php عوض کنید.\n";
-			$t .= "- حتماً از HTTPS استفاده کنید.\n";
-		}
-		if ( in_array( 'deploy', $notes, true ) ) {
-			$t .= "\nانتشار\n------\n";
-			$t .= "- 404.html صفحه‌ی خطای هم‌قالب سایت است؛ در Apache با .htaccess و در Netlify/Cloudflare Pages خودکار استفاده می‌شود.\n";
-			$t .= "- .htaccess (فقط Apache): فشرده‌سازی، کش مرورگر و هدرهای امنیتی. _headers برای Netlify و Cloudflare Pages است.\n";
-			$t .= "- اگر سایت در یک زیرپوشه منتشر می‌شود، آدرس‌های 404.html را متناسب با آن تنظیم کنید.\n";
 		}
 		if ( in_array( 'search', $notes, true ) ) {
 			$t .= "\nجستجو\n------\nجستجو داخل مرورگر با فایل search-index.json انجام می‌شود و به سرور نیاز ندارد.\n";

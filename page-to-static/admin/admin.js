@@ -53,12 +53,19 @@
 		var homeEl = form.querySelector('input[name="include_home"]');
 		var total = n + (homeEl && homeEl.checked ? 1 : 0);
 		el.estimate.textContent = total > 0
-			? 'حدود ' + fa(total) + ' صفحه برای خروجی انتخاب شده'
-			: 'چیزی برای خروجی انتخاب نشده';
+			? 'حدود ' + fa(total) + ' صفحه کپی می‌شود'
+			: 'هنوز چیزی انتخاب نکرده‌اید';
 		el.start.disabled = total === 0;
 	}
-	form.addEventListener('change', estimate);
+	function syncNeeds() {
+		Array.prototype.forEach.call(form.querySelectorAll('[data-needs]'), function (box) {
+			var cb = form.querySelector('input[name="' + box.getAttribute('data-needs') + '"]');
+			box.style.display = (cb && cb.checked) ? '' : 'none';
+		});
+	}
+	form.addEventListener('change', function () { estimate(); syncNeeds(); });
 	estimate();
+	syncNeeds();
 
 	function line(text) {
 		var s = document.createElement('div');
@@ -81,7 +88,7 @@
 		if (!finished && p > 99) { p = 99; }
 		el.bar.style.width = p + '%';
 		el.percent.textContent = p + '%';
-		el.label.textContent = fa(d.done) + ' از ' + fa(d.total) + ' صفحه · ' + fa(d.assets_done) + ' از ' + fa(d.assets_total) + ' فایل';
+		el.label.textContent = 'صفحه‌ها: ' + fa(d.done) + ' از ' + fa(d.total) + ' — تصویرها و فایل‌ها: ' + fa(d.assets_done) + ' از ' + fa(d.assets_total);
 	}
 
 	function busy(on) { el.bar.className = on ? 'pts-fill is-busy' : 'pts-fill'; }
@@ -97,7 +104,9 @@
 	function fail(msg) {
 		stop();
 		setStep(1);
-		el.label.textContent = 'خطا: ' + msg;
+		var tech = $('pts-tech');
+		if (tech) { tech.open = true; }
+		el.label.textContent = 'مشکلی پیش آمد: ' + msg;
 		el.label.style.color = '#b91c1c';
 		line('\u2717 ' + msg);
 	}
@@ -116,7 +125,7 @@
 					try { return JSON.parse(t); }
 					catch (e) {
 						var snip = t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-						throw new Error('پاسخ نامعتبر از سرور (HTTP ' + r.status + '): ' + (snip || 'پاسخ خالی'));
+						throw new Error('سرور جواب درستی نداد (کد ' + r.status + '): ' + (snip || 'جواب خالی بود'));
 					}
 				});
 			})
@@ -126,12 +135,51 @@
 					line('… ' + (err && err.name === 'AbortError' ? 'timeout' : (err.message || err)) + ' — retry');
 					return send(action, fd, retries - 1);
 				}
-				if (err && err.name === 'AbortError') { throw new Error('پاسخی از سرور نرسید (تایم‌اوت). ممکن است سرور یا فایروال درخواست را مسدود کرده باشد.'); }
+				if (err && err.name === 'AbortError') { throw new Error('سرور بیش از حد معطل کرد و جوابی نداد. ممکن است سرور یا فایروال درخواست را بسته باشد.'); }
 				throw err;
 			});
 	}
 
 	el.cancel.addEventListener('click', function () { cancelled = true; });
+
+	// Server health check
+	var diagBtn = $('pts-diag'), diagOut = $('pts-diag-out');
+	function diagRow(status, label, detail) {
+		var li = document.createElement('li');
+		var i = document.createElement('i');
+		i.className = 'pts-d-' + status;
+		i.textContent = status === 'ok' ? '\u2713' : (status === 'warn' ? '!' : (status === 'bad' ? '\u2717' : 'i'));
+		var d = document.createElement('div');
+		var b = document.createElement('b');
+		b.textContent = label;
+		d.appendChild(b);
+		if (detail) {
+			var sp = document.createElement('span');
+			sp.textContent = detail;
+			d.appendChild(sp);
+		}
+		li.appendChild(i);
+		li.appendChild(d);
+		diagOut.appendChild(li);
+	}
+	if (diagBtn && diagOut) {
+		diagBtn.addEventListener('click', function () {
+			diagBtn.disabled = true;
+			diagOut.textContent = '';
+			diagRow('info', 'در حال بررسی...', '');
+			send('pts_diag', new FormData(), 0)
+				.then(function (r) {
+					diagOut.textContent = '';
+					if (!r.success) { diagRow('bad', 'خطا', String(r.data)); return; }
+					r.data.rows.forEach(function (x) { diagRow(x.status, x.label, x.detail); });
+				})
+				.catch(function (err) {
+					diagOut.textContent = '';
+					diagRow('bad', 'بررسی انجام نشد', err && err.message ? err.message : String(err));
+				})
+				.then(function () { diagBtn.disabled = false; });
+		});
+	}
 
 	form.addEventListener('submit', async function (e) {
 		e.preventDefault();
@@ -142,7 +190,7 @@
 		el.progress.style.display = '';
 		el.log.textContent = '';
 		el.label.style.color = '';
-		el.label.textContent = 'بررسی دسترسی سرور به صفحه‌ی اصلی سایت...';
+		el.label.textContent = 'در حال آماده‌سازی...';
 		el.bar.style.width = '0%';
 		el.percent.textContent = '0%';
 		setStep(2);
@@ -180,7 +228,7 @@
 			}
 
 			busy(true);
-			el.label.textContent = 'در حال ساخت ZIP...';
+			el.label.textContent = 'در حال ساخت فایل ZIP...';
 			var fd2 = new FormData();
 			fd2.set('job', job);
 			r = await send('pts_finish', fd2, 0);
@@ -191,12 +239,25 @@
 			progress(last, true);
 			el.bar.style.width = '100%';
 			el.percent.textContent = '100%';
-			el.label.textContent = 'تمام شد.';
+			el.label.textContent = 'تمام شد!';
 			el.rPages.textContent = fa(last.total);
 			el.rAssets.textContent = fa(r.data.assets);
 			el.rForms.textContent = fa(r.data.forms);
 			el.rErrors.textContent = fa(r.data.failed);
 			el.rErrors.parentNode.className = r.data.failed > 0 ? 'has-errors' : '';
+			var ex = $('pts-r-extra');
+			if (ex) {
+				var bits = [];
+				if (r.data.unlinked > 0) { bits.push(fa(r.data.unlinked) + ' لینک به صفحه‌هایی می‌روند که کپی نشدند و هنوز به سایت قبلی وصل‌اند (فهرستشان در فایل export-report.txt است).'); }
+				if (r.data.saved > 0) { bits.push('حجم فایل‌ها حدود ' + fa(Math.round(r.data.saved / 1024)) + ' کیلوبایت کمتر شد.'); }
+				ex.textContent = bits.join(' · ');
+				ex.style.display = bits.length ? '' : 'none';
+			}
+			var adm = $('pts-r-admin');
+			if (adm && r.data.admin_password) {
+				$('pts-admin-pass').textContent = r.data.admin_password;
+				adm.style.display = '';
+			}
 			el.dl.href = r.data.url;
 			el.result.style.display = '';
 			el.result.scrollIntoView({ behavior: 'smooth', block: 'center' });

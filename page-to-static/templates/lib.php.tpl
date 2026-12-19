@@ -107,33 +107,52 @@ function pts_http_post_json( string $url, array $data ): ?array {
 	return is_array( $d ) ? $d : null;
 }
 
-/** Latest known state of an order, merged from its event lines in the orders file. */
-function pts_find_order( string $file, string $id ): ?array {
+/** All orders merged from their event lines (newest first). */
+function pts_all_orders( string $file ): array {
+	$orders = [];
 	if ( ! is_file( $file ) ) {
-		return null;
+		return $orders;
 	}
-	$order = null;
 	foreach ( (array) file( $file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) as $line ) {
 		$r = json_decode( (string) $line, true );
-		if ( ! is_array( $r ) || ( $r['id'] ?? '' ) !== $id ) {
+		if ( ! is_array( $r ) || empty( $r['id'] ) ) {
 			continue;
 		}
+		$id = (string) $r['id'];
 		$ev = (string) ( $r['event'] ?? '' );
 		if ( 'created' === $ev ) {
-			$order           = $r;
-			$order['status'] = (string) ( $r['status'] ?? 'received' );
-		} elseif ( null !== $order ) {
-			if ( 'payment_started' === $ev ) {
-				$order['authority'] = (string) ( $r['authority'] ?? '' );
-			} elseif ( 'paid' === $ev ) {
-				$order['status'] = 'paid';
-				$order['ref_id'] = (string) ( $r['ref_id'] ?? '' );
-			} elseif ( in_array( $ev, [ 'payment_failed', 'payment_cancelled' ], true ) && 'paid' !== $order['status'] ) {
-				$order['status'] = $ev;
-			}
+			$orders[ $id ]           = $r;
+			$orders[ $id ]['status'] = (string) ( $r['status'] ?? 'received' );
+			continue;
 		}
+		if ( ! isset( $orders[ $id ] ) ) {
+			continue;
+		}
+		$o = &$orders[ $id ];
+		if ( 'payment_started' === $ev ) {
+			$o['authority'] = (string) ( $r['authority'] ?? '' );
+		} elseif ( 'paid' === $ev ) {
+			$o['paid']   = true;
+			$o['ref_id'] = (string) ( $r['ref_id'] ?? '' );
+			if ( in_array( $o['status'], [ 'pending_payment', 'received', 'payment_failed', 'payment_cancelled' ], true ) ) {
+				$o['status'] = 'paid';
+			}
+		} elseif ( in_array( $ev, [ 'payment_failed', 'payment_cancelled' ], true ) ) {
+			if ( empty( $o['paid'] ) ) {
+				$o['status'] = $ev;
+			}
+		} elseif ( 'status_changed' === $ev ) {
+			$o['status'] = (string) ( $r['status'] ?? $o['status'] );
+		}
+		unset( $o );
 	}
-	return $order;
+	return array_reverse( $orders, true );
+}
+
+/** Latest known state of one order. */
+function pts_find_order( string $file, string $id ): ?array {
+	$all = pts_all_orders( $file );
+	return $all[ $id ] ?? null;
 }
 
 function pts_order_text( array $o ): string {

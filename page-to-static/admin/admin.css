@@ -368,3 +368,17 @@
 .pts-next b { color: var(--g-900); }
 .pts-next ol { margin: 8px 0 0; padding: 0 20px 0 0; }
 .pts-next li { margin-bottom: 6px; line-height: 1.9; }
+
+/* ---------- Scheduled backups ---------- */
+.pts-sched-row { display: flex; flex-wrap: wrap; gap: 18px; margin: 4px 0 12px; }
+.pts-sched-row label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; }
+.pts-archives { list-style: none; margin: 10px 0 0; padding: 0; }
+.pts-archives li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid #edf4f0; font-size: 13px; }
+.pts-archives li > span { flex: 1; color: var(--ink); }
+
+/* ---------- Direct FTP upload ---------- */
+.pts-ftp { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 0 0 14px; }
+.pts-ftp > b { color: var(--g-900); }
+.pts-ftp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 10px 0; }
+.pts-ftp-grid label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 13px; }
+.pts-ftp-grid input { border: 1px solid #cfe0d8; border-radius: 10px; padding: 7px 12px; min-height: 38px; background: #fcfefd; }

@@ -29,6 +29,9 @@
 	}
 
 	function run(q, data) {
+		var lang = (document.documentElement.lang || '').slice(0, 2).toLowerCase();
+		var pool = data.filter(function (e) { return !lang || !e.l || e.l === lang; });
+		if (pool.length) { data = pool; }
 		var terms = norm(q).split(/\s+/).filter(Boolean);
 		var out = [];
 		if (!terms.length) { return out; }

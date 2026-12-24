@@ -2,7 +2,7 @@
 /**
  * Plugin Name:  Page to Static | تبدیل سایت به استاتیک
  * Description:  کل سایت وردپرس (یا چند صفحه‌ی انتخابی) را به HTML/CSS/JS استاتیک تبدیل می‌کند و برای فرم‌ها و جستجو، بک‌اند سبک PHP می‌سازد.
- * Version:      2.7.0
+ * Version:      2.8.0
  * Requires PHP: 7.4
  * License:      GPL-2.0-or-later
  * Text Domain:  page-to-static
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'PTS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PTS_URL', plugin_dir_url( __FILE__ ) );
-define( 'PTS_VER', '2.7.0' );
+define( 'PTS_VER', '2.8.0' );
 
 final class PTS_Plugin {
 
@@ -40,6 +40,7 @@ final class PTS_Plugin {
 	private $home     = '';
 	private $flags    = [ 'forms' => false, 'search' => false ];
 	private $admin_pass = '';
+	private $cur_lang   = '';
 	private $ui_saved   = [];
 
 	public static function init() {
@@ -56,6 +57,15 @@ final class PTS_Plugin {
 		add_action( 'wp_ajax_pts_step', [ $this, 'ajax_step' ] );
 		add_action( 'wp_ajax_pts_finish', [ $this, 'ajax_finish' ] );
 		add_action( 'wp_ajax_pts_diag', [ $this, 'ajax_diag' ] );
+		add_action( 'wp_ajax_pts_ftp_test', [ $this, 'ajax_ftp_test' ] );
+		add_action( 'wp_ajax_pts_ftp_upload', [ $this, 'ajax_ftp_upload' ] );
+		add_action( 'wp_ajax_pts_sched_state', [ $this, 'ajax_sched_state' ] );
+		add_action( 'wp_ajax_pts_sched_save', [ $this, 'ajax_sched_save' ] );
+		add_action( 'wp_ajax_pts_sched_now', [ $this, 'ajax_sched_now' ] );
+		add_action( 'wp_ajax_pts_sched_del', [ $this, 'ajax_sched_del' ] );
+		add_action( 'admin_post_pts_archive_dl', [ $this, 'archive_download' ] );
+		add_action( 'pts_cron_start', [ $this, 'cron_start' ] );
+		add_action( 'pts_cron_step', [ $this, 'cron_step' ] );
 		add_action( 'admin_post_pts_download', [ $this, 'download_zip' ] );
 		add_filter( 'page_row_actions', [ $this, 'row_action' ], 10, 2 );
 		add_filter( 'show_admin_bar', [ $this, 'hide_admin_bar' ] );
@@ -203,7 +213,12 @@ final class PTS_Plugin {
 						}
 						?>
 					</div>
-					<?php $this->opt_row( 'include_home', true, 'صفحه‌ی اول سایت', 'همان صفحه‌ای که با آدرس اصلی سایت باز می‌شود.' ); ?>
+					<?php
+					$this->opt_row( 'include_home', true, 'صفحه‌ی اول سایت', 'همان صفحه‌ای که با آدرس اصلی سایت باز می‌شود.' );
+					if ( '' !== $this->ml_plugin() ) {
+						$this->opt_row( 'multilang', true, 'همه‌ی زبان‌های سایت کپی شوند', 'سایت شما چندزبانه است (' . ( 'polylang' === $this->ml_plugin() ? 'Polylang' : 'WPML' ) . '). صفحه‌های هر زبان در پوشه‌ی خودش قرار می‌گیرد، مثلاً en/.' . ( function_exists( 'wc_get_page_id' ) ? ' اگر فروشگاه دارید، فهرست محصولات فقط شامل زبان فعلی است.' : '' ) );
+					}
+					?>
 					<details class="pts-details" <?php echo $sel ? 'open' : ''; ?>>
 						<summary>فقط چند صفحه‌ی مشخص را می‌خواهم (اختیاری)</summary>
 						<select id="pts-pages" name="pages[]" multiple size="7">
@@ -232,6 +247,7 @@ final class PTS_Plugin {
 					if ( $woo ) {
 						$this->opt_row( 'shop', true, 'فروشگاه کار کند (ووکامرس)', 'سبد خرید و ثبت سفارش کار می‌کند. سفارش‌ها به ایمیل شما می‌رسند و در یک پنل ساده هم دیده می‌شوند.' );
 					}
+					$this->opt_row( 'optimize', true, 'عکس‌ها سبک‌تر شوند', 'حجم عکس‌ها کمتر می‌شود و سایت سریع‌تر باز می‌شود؛ کیفیت دیده‌شده تقریباً همان است. به قابلیت پردازش عکس هاست شما بستگی دارد.' );
 					$this->opt_row( 'deploy', true, 'برای انتشار روی هاست آماده شود', 'صفحه‌ی «پیدا نشد» و فایل‌های لازم برای هاست هم ساخته می‌شود.' );
 					?>
 				</div>
@@ -254,6 +270,26 @@ final class PTS_Plugin {
 					}
 					?>
 				</details>
+
+				<div class="pts-card" id="pts-sched">
+					<h2>🕒 نسخه‌ی خودکار (پشتیبان)</h2>
+					<p class="pts-lead">یک نسخه‌ی کامل از سایت به‌صورت خودکار ساخته و روی همین هاست نگه داشته می‌شود تا هر وقت خواستید دانلودش کنید. انتخاب‌های شما از آخرین باری که خروجی دستی گرفتید برداشته می‌شود.</p>
+					<label class="pts-opt"><input type="checkbox" id="pts-s-enabled"><span><strong>نسخه‌ی خودکار ساخته شود</strong><small>برای سایت‌های کم‌بازدید، بهتر است روی هاست یک «کرون‌جاب» برای wp-cron.php تنظیم شود تا زمان‌بندی دقیق باشد.</small></span></label>
+					<div class="pts-sched-row">
+						<label>هر چند وقت یک‌بار؟
+							<select id="pts-s-freq"><option value="daily">هر شب</option><option value="weekly">هر هفته</option></select>
+						</label>
+						<label>چند نسخه‌ی آخر نگه داشته شود؟
+							<select id="pts-s-keep"><option value="3">۳ نسخه</option><option value="5">۵ نسخه</option><option value="10">۱۰ نسخه</option><option value="20">۲۰ نسخه</option></select>
+						</label>
+					</div>
+					<p>
+						<button type="button" class="button button-primary" id="pts-s-save">ذخیره‌ی تنظیمات</button>
+						<button type="button" class="button" id="pts-s-now">همین حالا یک نسخه بساز</button>
+					</p>
+					<p class="pts-note" id="pts-s-status" style="margin-top:0">در حال بارگذاری...</p>
+					<ul class="pts-archives" id="pts-s-list"></ul>
+				</div>
 
 				<div class="pts-card">
 					<h2>🩺 مطمئن نیستید همه‌چیز درست است؟</h2>
@@ -302,13 +338,31 @@ final class PTS_Plugin {
 						<li>سایت را باز کنید و یک بار فرم تماس یا خرید را امتحان کنید.</li>
 					</ol>
 				</div>
+				<div class="pts-ftp" id="pts-ftp">
+					<b>یا مستقیم روی هاست آپلود شود (FTP)</b>
+					<p class="pts-lead">نشانی FTP، نام کاربری و رمز را از پنل هاست خود بگیرید. رمز هیچ‌جا ذخیره نمی‌شود. فایل‌های هم‌نام روی هاست جایگزین می‌شوند.</p>
+					<div class="pts-ftp-grid">
+						<label>آدرس FTP<input type="text" id="pts-f-host" dir="ltr" placeholder="ftp.example.com" autocomplete="off"></label>
+						<label>پورت<input type="number" id="pts-f-port" dir="ltr" value="21" min="1" max="65535"></label>
+						<label>نام کاربری<input type="text" id="pts-f-user" dir="ltr" autocomplete="off"></label>
+						<label>رمز<input type="password" id="pts-f-pass" dir="ltr" autocomplete="new-password"></label>
+						<label>پوشه‌ی سایت روی هاست<input type="text" id="pts-f-dir" dir="ltr" value="/public_html"></label>
+					</div>
+					<label class="pts-opt" style="border-top:0"><input type="checkbox" id="pts-f-secure" checked><span><strong>اتصال امن (FTPS)</strong><small>پیشنهاد می‌شود. اگر هاست شما پشتیبانی نمی‌کند و اتصال برقرار نشد، این را خاموش کنید.</small></span></label>
+					<p>
+						<button type="button" class="button" id="pts-f-test">تست اتصال</button>
+						<button type="button" class="button button-primary" id="pts-f-go">آپلود روی هاست</button>
+					</p>
+					<div class="pts-track" id="pts-f-track" style="display:none"><div class="pts-fill" id="pts-f-bar"></div></div>
+					<p class="pts-note" id="pts-f-status" style="display:none"></p>
+				</div>
 				<div id="pts-r-extra" class="pts-note" style="display:none;margin:0 0 14px"></div>
 				<div id="pts-r-admin" class="pts-note" style="display:none;margin:0 0 14px">
 					<b>پنل سفارش‌ها و پیام‌ها:</b> بعد از آپلود، از آدرس <code dir="ltr">/backend/admin.php</code> باز می‌شود.
 					رمز ورود (فقط همین یک‌بار نشان داده می‌شود، همین الان یادداشتش کنید):
 					<code id="pts-admin-pass" dir="ltr" style="font-size:15px;user-select:all"></code>
 				</div>
-				<p class="pts-note">دانلود خودکار شروع می‌شود. اگر شروع نشد، دکمه‌ی بالا را بزنید. این دکمه فقط یک‌بار کار می‌کند. اگر مورد دارای مشکل دیدید، توضیحش در فایل <code>export-report.txt</code> داخل ZIP است.</p>
+				<p class="pts-note">دانلود خودکار شروع می‌شود. اگر شروع نشد، دکمه‌ی بالا را بزنید. این دکمه تا ۲۴ ساعت کار می‌کند. اگر مورد دارای مشکل دیدید، توضیحش در فایل <code>export-report.txt</code> داخل ZIP است.</p>
 			</div>
 
 		</div>
@@ -352,6 +406,8 @@ final class PTS_Plugin {
 			'archives'   => ! empty( $_POST['archives'] ),
 			'deploy'     => ! empty( $_POST['deploy'] ),
 			'minify'     => ! empty( $_POST['minify'] ),
+			'optimize'   => ! empty( $_POST['optimize'] ),
+			'multilang'  => ! empty( $_POST['multilang'] ) && '' !== $this->ml_plugin(),
 			'shop'       => ! empty( $_POST['shop'] ) && function_exists( 'wc_get_page_id' ),
 			'ship_flat'  => max( 0, (float) wp_unslash( $_POST['ship_flat'] ?? 0 ) ),
 			'ship_free'  => max( 0, (float) wp_unslash( $_POST['ship_free'] ?? 0 ) ),
@@ -371,6 +427,8 @@ final class PTS_Plugin {
 			'archives'     => $this->opt['archives'],
 			'deploy'       => $this->opt['deploy'],
 			'minify'       => $this->opt['minify'],
+			'optimize'     => $this->opt['optimize'],
+			'multilang'    => $this->opt['multilang'],
 			'shop'         => $this->opt['shop'],
 			'email'        => $this->opt['email'],
 			'domain'       => $this->opt['domain'],
@@ -378,11 +436,29 @@ final class PTS_Plugin {
 			'ship_free'    => $this->opt['ship_free'],
 		] );
 
+		$r = $this->create_job( $this->opt, $types, $ids, $home, get_current_user_id() );
+		if ( is_wp_error( $r ) ) {
+			wp_send_json_error( $r->get_error_message() );
+		}
+		wp_send_json_success( $r );
+	}
+
+	/** Creates a job (preflight, temp folders, page list). Returns [ job, total ] or WP_Error. */
+	private function create_job( array $opt, array $types, array $ids, $home, $user ) {
+		if ( ! class_exists( 'ZipArchive' ) ) {
+			return new WP_Error( 'zip', 'افزونه‌ی ZipArchive روی PHP سرور فعال نیست.' );
+		}
+		if ( ! $types && ! $ids && ! $home ) {
+			return new WP_Error( 'empty', 'هیچ محتوایی برای خروجی انتخاب نشده است.' );
+		}
+		$this->opt = $opt;
 		$this->release_session();
+
 		// Preflight: the server must be able to request its own front page (loopback).
 		$probe = $this->fetch_page( home_url( '/' ), 20 );
 		if ( is_wp_error( $probe ) ) {
-			wp_send_json_error(
+			return new WP_Error(
+				'probe',
 				'افزونه برای کپی گرفتن باید بتواند خودِ سایت شما را باز کند، اما نتوانست (' . $probe->get_error_message() . '). ' .
 				'معمولاً علتش یکی از این‌هاست: سایت پشت Cloudflare یا آروان‌کلود است، روی سایت رمز گذاشته‌اید، «حالت تعمیر» روشن است، یا فایروال هاست درخواست‌های داخلی را می‌بندد. ' .
 				'دکمه‌ی «بررسی کن» پایین همین صفحه جزئیات بیشتری نشان می‌دهد.'
@@ -394,7 +470,7 @@ final class PTS_Plugin {
 		$this->job_dir = $this->jobs_base() . '/' . $this->job;
 		$this->out     = $this->job_dir . '/site';
 		if ( ! wp_mkdir_p( $this->out ) ) {
-			wp_send_json_error( 'ساخت پوشه‌ی موقت در uploads ممکن نشد.' );
+			return new WP_Error( 'mkdir', 'ساخت پوشه‌ی موقت در uploads ممکن نشد.' );
 		}
 		$this->home = untrailingslashit( home_url() );
 		$this->map  = [];
@@ -403,10 +479,10 @@ final class PTS_Plugin {
 
 		list( $pages, $index ) = $this->collect_pages( $types, $ids, $home );
 		if ( ! $pages ) {
-			wp_send_json_error( 'صفحه‌ای برای خروجی پیدا نشد.' );
+			return new WP_Error( 'nopages', 'صفحه‌ای برای خروجی پیدا نشد.' );
 		}
 		$this->st = [
-			'user'      => get_current_user_id(),
+			'user'      => (int) $user,
 			'pages'     => $pages,
 			'index'     => $index,
 			'done'      => 0,
@@ -420,7 +496,7 @@ final class PTS_Plugin {
 			'ok'        => 0,
 		];
 		$this->save();
-		wp_send_json_success( [ 'job' => $this->job, 'total' => count( $pages ) ] );
+		return [ 'job' => $this->job, 'total' => count( $pages ) ];
 	}
 
 	private function budget() {
@@ -445,9 +521,11 @@ final class PTS_Plugin {
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors
 		@set_time_limit( 120 );
+		wp_send_json_success( $this->run_slice() );
+	}
 
-		// One step = a bounded slice of work (pages, then assets, then the shop catalog),
-		// so a single AJAX request never runs long enough to hit a server timeout.
+	/** One bounded slice of work (pages, then assets, then the shop catalog). Returns progress data. */
+	private function run_slice() {
 		$t0    = microtime( true );
 		$msgs  = [];
 		$units = 0;
@@ -476,14 +554,14 @@ final class PTS_Plugin {
 			&& $this->st['qpos'] >= count( $this->st['queue'] )
 			&& ! $this->shop_pending();
 		$this->save();
-		wp_send_json_success( [
+		return [
 			'done'         => $this->st['done'],
 			'total'        => count( $this->st['pages'] ),
 			'assets_done'  => $this->st['qpos'],
 			'assets_total' => count( $this->st['queue'] ),
 			'msgs'         => $msgs,
 			'finished'     => $finished,
-		] );
+		];
 	}
 
 	public function ajax_diag() {
@@ -525,6 +603,8 @@ final class PTS_Plugin {
 			$add( 'فضای خالی هاست', $free >= 209715200 ? 'ok' : 'warn', size_format( $free ) . ( $free >= 209715200 ? ' — مناسب است' : ' — کم است؛ برای سایت‌های بزرگ ممکن است کافی نباشد' ) );
 		}
 
+		$add( 'پردازش عکس', $this->img_ok() ? 'ok' : 'warn', $this->img_ok() ? 'هاست می‌تواند حجم عکس‌ها را کم کند' : 'هاست قابلیت پردازش عکس (GD یا Imagick) ندارد؛ عکس‌ها بدون تغییر کپی می‌شوند' );
+
 		$t0   = microtime( true );
 		$home = $this->fetch_page( home_url( '/' ), 20 );
 		$dt   = round( microtime( true ) - $t0, 1 );
@@ -554,6 +634,9 @@ final class PTS_Plugin {
 		}
 		$add( 'افزونه‌هایی که ممکن است مزاحم شوند', $found ? 'warn' : 'ok', $found ? implode( '، ', $found ) . ' — اگر کپی گرفتن خطا داد، در تنظیمات این افزونه‌ها اجازه بدهید سایت خودش را ببیند' : 'موردی پیدا نشد' );
 
+		if ( '' !== $this->ml_plugin() ) {
+			$add( 'سایت چندزبانه', 'info', ( 'polylang' === $this->ml_plugin() ? 'Polylang' : 'WPML' ) . ' شناسایی شد؛ می‌توانید همه‌ی زبان‌ها را کپی کنید' );
+		}
 		if ( function_exists( 'wc_get_page_id' ) ) {
 			$c = wp_count_posts( 'product' );
 			$add( 'فروشگاه (ووکامرس)', 'info', 'فعال است — ' . ( isset( $c->publish ) ? (int) $c->publish : 0 ) . ' محصول منتشرشده' );
@@ -570,6 +653,24 @@ final class PTS_Plugin {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors
 		@set_time_limit( 300 );
 
+		$r = $this->finalize();
+		if ( is_wp_error( $r ) ) {
+			wp_send_json_error( $r->get_error_message() );
+		}
+		unset( $r['zip'] );
+		$r['url'] = add_query_arg(
+			[
+				'action'   => 'pts_download',
+				'job'      => $this->job,
+				'_wpnonce' => wp_create_nonce( 'pts_download_' . $this->job ),
+			],
+			admin_url( 'admin-post.php' )
+		);
+		wp_send_json_success( $r );
+	}
+
+	/** Repairs, writes extras and builds the ZIP for the loaded job. Returns result data or WP_Error. */
+	private function finalize() {
 		if ( empty( $this->st['ok'] ) ) {
 			$why = '';
 			foreach ( $this->log as $l ) {
@@ -578,32 +679,418 @@ final class PTS_Plugin {
 					break;
 				}
 			}
-			wp_send_json_error( 'هیچ صفحه‌ای با موفقیت دریافت نشد.' . $why );
+			return new WP_Error( 'none', 'هیچ صفحه‌ای با موفقیت دریافت نشد.' . $why );
 		}
-
 		$this->repair_failed();
 		$this->write_extras();
 		$this->save();
 		$zip = $this->zip_site();
 		if ( is_wp_error( $zip ) ) {
-			wp_send_json_error( $zip->get_error_message() );
+			return $zip;
 		}
-		$url = add_query_arg(
-			[
-				'action'   => 'pts_download',
-				'job'      => $this->job,
-				'_wpnonce' => wp_create_nonce( 'pts_download_' . $this->job ),
-			],
-			admin_url( 'admin-post.php' )
-		);
-		wp_send_json_success( [
-			'url'    => $url,
-			'forms'  => (int) $this->st['forms'],
-			'assets' => count( $this->map ) - count( $this->st['failed'] ),
-			'failed' => count( $this->log ),
+		return [
+			'zip'            => $zip,
+			'forms'          => (int) $this->st['forms'],
+			'assets'         => count( $this->map ) - count( $this->st['failed'] ),
+			'failed'         => count( array_filter( $this->log, function ( $l ) {
+				return 0 !== strpos( $l, 'NOTE' );
+			} ) ),
 			'admin_password' => $this->admin_pass,
-			'unlinked' => count( (array) ( $this->st['unlinked'] ?? [] ) ),
-			'saved'    => (int) ( $this->st['saved'] ?? 0 ),
+			'unlinked'       => count( (array) ( $this->st['unlinked'] ?? [] ) ),
+			'saved'          => (int) ( $this->st['saved'] ?? 0 ),
+			'img_saved'      => (int) ( $this->st['img_saved'] ?? 0 ),
+		];
+	}
+
+	/* ================================================================== *
+	 * Scheduled backups (WP-Cron) + archive of previous versions
+	 * ================================================================== */
+
+	private function archive_dir() {
+		$u = wp_upload_dir();
+		$d = $u['basedir'] . '/pts-archive';
+		if ( ! is_dir( $d ) ) {
+			wp_mkdir_p( $d );
+			file_put_contents( $d . '/index.html', '' );
+			file_put_contents( $d . '/.htaccess', "Require all denied\n" );
+		}
+		return $d;
+	}
+
+	private function list_archives() {
+		$out = [];
+		foreach ( (array) glob( $this->archive_dir() . '/*.zip' ) as $f ) {
+			$out[] = [ 'name' => basename( $f ), 'size' => (int) filesize( $f ), 'time' => (int) filemtime( $f ) ];
+		}
+		usort( $out, function ( $a, $b ) {
+			return $b['time'] <=> $a['time'];
+		} );
+		return $out;
+	}
+
+	private function prune_archives( $keep ) {
+		foreach ( array_slice( $this->list_archives(), max( 1, (int) $keep ) ) as $f ) {
+			wp_delete_file( $this->archive_dir() . '/' . $f['name'] );
+		}
+	}
+
+	private function archive_zip( $zip, $keep ) {
+		$host = sanitize_file_name( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		$name = $host . '-' . gmdate( 'Ymd-His' ) . '.zip';
+		$dest = $this->archive_dir() . '/' . $name;
+		if ( ! @rename( $zip, $dest ) && ! @copy( $zip, $dest ) ) {
+			return '';
+		}
+		$this->prune_archives( $keep );
+		return $name;
+	}
+
+	/** Turn the user's last manual settings into a full option set for background runs. */
+	private function sched_payload() {
+		$o = get_user_meta( get_current_user_id(), 'pts_last_opts', true );
+		if ( ! is_array( $o ) || ! $o ) {
+			return null;
+		}
+		$opt = [];
+		foreach ( [ 'external', 'clean', 'strip_js', 'index_html', 'forms', 'search', 'archives', 'deploy', 'minify', 'optimize', 'multilang', 'shop' ] as $k ) {
+			$opt[ $k ] = ! empty( $o[ $k ] );
+		}
+		$opt['shop']      = $opt['shop'] && function_exists( 'wc_get_page_id' );
+		$opt['multilang'] = $opt['multilang'] && '' !== $this->ml_plugin();
+		$opt['email']     = (string) ( $o['email'] ?? get_option( 'admin_email' ) );
+		$opt['domain']    = (string) ( $o['domain'] ?? '' );
+		$opt['ship_flat'] = (float) ( $o['ship_flat'] ?? 0 );
+		$opt['ship_free'] = (float) ( $o['ship_free'] ?? 0 );
+		$opt['merchant']  = '';
+		$opt['no_admin']  = true;
+		return [ 'opt' => $opt, 'types' => array_values( (array) ( $o['types'] ?? [] ) ), 'include_home' => ! empty( $o['include_home'] ) ];
+	}
+
+	private function sched_state() {
+		$sch  = (array) get_option( 'pts_schedule', [] );
+		$run  = (array) get_option( 'pts_last_run', [] );
+		$job  = (array) get_option( 'pts_cron_job', [] );
+		$arch = [];
+		foreach ( $this->list_archives() as $a ) {
+			$a['url'] = add_query_arg(
+				[ 'action' => 'pts_archive_dl', 'file' => $a['name'], '_wpnonce' => wp_create_nonce( 'pts_arch_' . $a['name'] ) ],
+				admin_url( 'admin-post.php' )
+			);
+			$arch[] = $a;
+		}
+		$next = wp_next_scheduled( 'pts_cron_start' );
+		return [
+			'enabled'  => ! empty( $sch['enabled'] ),
+			'freq'     => (string) ( $sch['freq'] ?? 'daily' ),
+			'keep'     => (int) ( $sch['keep'] ?? 5 ),
+			'has_opts' => is_array( get_user_meta( get_current_user_id(), 'pts_last_opts', true ) ) && (bool) get_user_meta( get_current_user_id(), 'pts_last_opts', true ),
+			'next'     => $next ? (int) $next : 0,
+			'running'  => ! empty( $job['time'] ) && ( time() - (int) $job['time'] ) < 3 * HOUR_IN_SECONDS,
+			'last'     => $run,
+			'archives' => $arch,
+		];
+	}
+
+	public function ajax_sched_state() {
+		$this->guard();
+		wp_send_json_success( $this->sched_state() );
+	}
+
+	public function ajax_sched_save() {
+		$this->guard();
+		$enabled = ! empty( $_POST['enabled'] );
+		$freq    = isset( $_POST['freq'] ) && 'weekly' === $_POST['freq'] ? 'weekly' : 'daily';
+		$keep    = isset( $_POST['keep'] ) ? max( 1, min( 20, absint( $_POST['keep'] ) ) ) : 5;
+		$pay     = $this->sched_payload();
+		if ( $enabled && ! $pay ) {
+			wp_send_json_error( 'اول یک بار خروجی دستی بگیرید تا انتخاب‌های شما ذخیره شود؛ نسخه‌ی خودکار از همان انتخاب‌ها استفاده می‌کند.' );
+		}
+		$old = (array) get_option( 'pts_schedule', [] );
+		update_option( 'pts_schedule', [
+			'enabled' => $enabled,
+			'freq'    => $freq,
+			'keep'    => $keep,
+			'payload' => $pay ? $pay : ( $old['payload'] ?? null ),
+		] );
+		wp_clear_scheduled_hook( 'pts_cron_start' );
+		if ( $enabled ) {
+			wp_schedule_event( time() + 120, $freq, 'pts_cron_start' );
+		}
+		$this->prune_archives( $keep );
+		wp_send_json_success( $this->sched_state() );
+	}
+
+	public function ajax_sched_now() {
+		$this->guard();
+		$pay = $this->sched_payload();
+		if ( ! $pay ) {
+			wp_send_json_error( 'اول یک بار خروجی دستی بگیرید تا انتخاب‌های شما ذخیره شود.' );
+		}
+		$sch            = (array) get_option( 'pts_schedule', [] );
+		$sch['payload'] = $pay;
+		$sch['keep']    = (int) ( $sch['keep'] ?? 5 );
+		update_option( 'pts_schedule', $sch );
+		wp_schedule_single_event( time() + 1, 'pts_cron_start', [ true ] );
+		if ( function_exists( 'spawn_cron' ) ) {
+			spawn_cron();
+		}
+		wp_send_json_success( $this->sched_state() );
+	}
+
+	public function ajax_sched_del() {
+		$this->guard();
+		$name = isset( $_POST['file'] ) ? basename( (string) wp_unslash( $_POST['file'] ) ) : '';
+		if ( preg_match( '~^[A-Za-z0-9._-]+\.zip$~', $name ) && is_file( $this->archive_dir() . '/' . $name ) ) {
+			wp_delete_file( $this->archive_dir() . '/' . $name );
+		}
+		wp_send_json_success( $this->sched_state() );
+	}
+
+	public function archive_download() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'دسترسی غیرمجاز' );
+		}
+		$name = isset( $_GET['file'] ) ? basename( (string) wp_unslash( $_GET['file'] ) ) : ''; // phpcs:ignore
+		check_admin_referer( 'pts_arch_' . $name );
+		$path = $this->archive_dir() . '/' . $name;
+		if ( ! preg_match( '~^[A-Za-z0-9._-]+\.zip$~', $name ) || ! is_file( $path ) ) {
+			wp_die( 'فایل پیدا نشد.' );
+		}
+		nocache_headers();
+		while ( ob_get_level() ) {
+			ob_end_clean();
+		}
+		header( 'Content-Type: application/zip' );
+		header( 'Content-Disposition: attachment; filename="' . $name . '"' );
+		header( 'Content-Length: ' . filesize( $path ) );
+		readfile( $path );
+		exit;
+	}
+
+	/** WP-Cron entry: starts a background export (or a forced one from the "run now" button). */
+	public function cron_start( $force = false ) {
+		$sch = (array) get_option( 'pts_schedule', [] );
+		if ( empty( $sch['payload'] ) || ( empty( $sch['enabled'] ) && ! $force ) ) {
+			return;
+		}
+		$cur = (array) get_option( 'pts_cron_job', [] );
+		if ( ! empty( $cur['time'] ) && ( time() - (int) $cur['time'] ) < 3 * HOUR_IN_SECONDS ) {
+			return; // another background export is still running
+		}
+		@set_time_limit( 300 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		$pl = $sch['payload'];
+		$r  = $this->create_job( (array) $pl['opt'], (array) $pl['types'], [], ! empty( $pl['include_home'] ), 0 );
+		if ( is_wp_error( $r ) ) {
+			update_option( 'pts_last_run', [ 'time' => time(), 'ok' => false, 'msg' => $r->get_error_message() ] );
+			return;
+		}
+		update_option( 'pts_cron_job', [ 'job' => $r['job'], 'time' => time() ] );
+		$this->cron_step( $r['job'] );
+	}
+
+	/** WP-Cron entry: works on a background job for up to ~a minute, then re-schedules itself. */
+	public function cron_step( $job ) {
+		@set_time_limit( 300 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		if ( ! $this->load( (string) $job, true ) ) {
+			delete_option( 'pts_cron_job' );
+			return;
+		}
+		$m     = (int) ini_get( 'max_execution_time' );
+		$limit = 0 === $m ? 60 : max( 10, min( 60, $m - 15 ) );
+		$t0    = microtime( true );
+		do {
+			$r = $this->run_slice();
+		} while ( ! $r['finished'] && ( microtime( true ) - $t0 ) < $limit );
+		if ( ! $r['finished'] ) {
+			wp_schedule_single_event( time() + 3, 'pts_cron_step', [ $job ] );
+			return;
+		}
+		$sch = (array) get_option( 'pts_schedule', [] );
+		$f   = $this->finalize();
+		if ( is_wp_error( $f ) ) {
+			update_option( 'pts_last_run', [ 'time' => time(), 'ok' => false, 'msg' => $f->get_error_message() ] );
+		} else {
+			$name = $this->archive_zip( $f['zip'], (int) ( $sch['keep'] ?? 5 ) );
+			update_option( 'pts_last_run', [
+				'time'  => time(),
+				'ok'    => '' !== $name,
+				'file'  => $name,
+				'pages' => count( $this->st['pages'] ),
+				'msg'   => '' !== $name ? '' : 'ذخیره‌ی فایل ZIP در پوشه‌ی آرشیو ممکن نشد.',
+			] );
+		}
+		$this->rrmdir( $this->job_dir );
+		delete_option( 'pts_cron_job' );
+	}
+
+	/* ================================================================== *
+	 * Direct upload to the hosting account over FTP / FTPS
+	 * (the password is only used for the request; it is never stored)
+	 * ================================================================== */
+
+	private function ftp_params() {
+		$host = trim( (string) wp_unslash( $_POST['host'] ?? '' ) ); // phpcs:ignore
+		$host = rtrim( (string) preg_replace( '~^[a-z]+://~i', '', $host ), '/' );
+		$port = isset( $_POST['port'] ) ? absint( $_POST['port'] ) : 21; // phpcs:ignore
+		if ( $port < 1 || $port > 65535 ) {
+			$port = 21;
+		}
+		$user = sanitize_text_field( wp_unslash( $_POST['user'] ?? '' ) ); // phpcs:ignore
+		$pass = (string) wp_unslash( $_POST['pass'] ?? '' ); // phpcs:ignore
+		$dir  = '/' . trim( str_replace( '\\', '/', trim( (string) wp_unslash( $_POST['dir'] ?? '' ) ) ), '/' ); // phpcs:ignore
+		if ( ! preg_match( '~^[A-Za-z0-9.-]{1,253}$~', $host ) ) {
+			return new WP_Error( 'host', 'آدرس هاست FTP معتبر نیست. نمونه‌ی درست: ftp.example.com' );
+		}
+		if ( '' === $user || '' === $pass ) {
+			return new WP_Error( 'cred', 'نام کاربری و رمز FTP را وارد کنید. آن‌ها را از پنل هاست خود می‌گیرید.' );
+		}
+		if ( ! preg_match( '~^/[A-Za-z0-9._ /-]*$~', $dir ) || false !== strpos( $dir, '..' ) ) {
+			return new WP_Error( 'dir', 'مسیر پوشه‌ی هاست معتبر نیست. نمونه‌ی درست: /public_html' );
+		}
+		return [ 'host' => $host, 'port' => $port, 'user' => $user, 'pass' => $pass, 'dir' => $dir, 'secure' => ! empty( $_POST['secure'] ) ]; // phpcs:ignore
+	}
+
+	private function ftp_open( array $c ) {
+		if ( ! function_exists( 'ftp_connect' ) ) {
+			return new WP_Error( 'ftp', 'سرور شما افزونه‌ی FTP ندارد. از پشتیبانی هاست بخواهید فعالش کنند، یا فایل ZIP را دستی آپلود کنید.' );
+		}
+		$conn = ( $c['secure'] && function_exists( 'ftp_ssl_connect' ) ) ? @ftp_ssl_connect( $c['host'], $c['port'], 15 ) : @ftp_connect( $c['host'], $c['port'], 15 ); // phpcs:ignore
+		if ( ! $conn ) {
+			return new WP_Error( 'ftp', 'اتصال به ' . $c['host'] . ' برقرار نشد. آدرس و پورت را بررسی کنید' . ( $c['secure'] ? '؛ اگر هاست شما اتصال امن (FTPS) ندارد، گزینه‌ی «اتصال امن» را خاموش کنید.' : '.' ) );
+		}
+		if ( ! @ftp_login( $conn, $c['user'], $c['pass'] ) ) { // phpcs:ignore
+			@ftp_close( $conn ); // phpcs:ignore
+			return new WP_Error( 'ftp', 'نام کاربری یا رمز FTP اشتباه است.' );
+		}
+		@ftp_pasv( $conn, true ); // phpcs:ignore
+		@ftp_set_option( $conn, FTP_TIMEOUT_SEC, 30 ); // phpcs:ignore
+		return $conn;
+	}
+
+	private function ftp_exists( $conn, $path ) {
+		return @ftp_size( $conn, $path ) >= 0; // phpcs:ignore
+	}
+
+	private function ftp_ensure_dir( $conn, $path ) {
+		$cur = '';
+		foreach ( explode( '/', trim( $path, '/' ) ) as $seg ) {
+			if ( '' === $seg ) {
+				continue;
+			}
+			$cur .= '/' . $seg;
+			if ( ! @ftp_chdir( $conn, $cur ) ) { // phpcs:ignore
+				@ftp_mkdir( $conn, $cur ); // phpcs:ignore
+			}
+		}
+		return @ftp_chdir( $conn, '/' . trim( $path, '/' ) ); // phpcs:ignore
+	}
+
+	/** Files of the loaded job: assets first, HTML pages last, the home page at the very end. */
+	private function ftp_file_list() {
+		$base  = str_replace( '\\', '/', $this->out );
+		$files = [];
+		$it    = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $this->out, FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $it as $f ) {
+			if ( $f->isFile() ) {
+				$files[] = ltrim( substr( str_replace( '\\', '/', $f->getPathname() ), strlen( $base ) ), '/' );
+			}
+		}
+		sort( $files );
+		$rank = function ( $r ) {
+			if ( 'index.html' === $r ) {
+				return 2;
+			}
+			return preg_match( '~\.html?$~i', $r ) ? 1 : 0;
+		};
+		usort( $files, function ( $a, $b ) use ( $rank ) {
+			return $rank( $a ) <=> $rank( $b ) ?: strcmp( $a, $b );
+		} );
+		return $files;
+	}
+
+	public function ajax_ftp_test() {
+		$this->guard();
+		$this->release_session();
+		$c = $this->ftp_params();
+		if ( is_wp_error( $c ) ) {
+			wp_send_json_error( $c->get_error_message() );
+		}
+		$conn = $this->ftp_open( $c );
+		if ( is_wp_error( $conn ) ) {
+			wp_send_json_error( $conn->get_error_message() );
+		}
+		$exists = @ftp_chdir( $conn, $c['dir'] ); // phpcs:ignore
+		$wp     = $exists && $this->ftp_exists( $conn, rtrim( $c['dir'], '/' ) . '/wp-config.php' );
+		@ftp_close( $conn ); // phpcs:ignore
+		$msg = 'اتصال موفق بود.' . ( $exists ? '' : ' پوشه‌ی مقصد هنوز وجود ندارد و هنگام آپلود ساخته می‌شود.' );
+		if ( $wp ) {
+			$msg .= ' توجه: در این پوشه یک وردپرس نصب است؛ آپلود روی آن، سایت فعلی را عوض می‌کند.';
+		}
+		wp_send_json_success( [ 'message' => $msg, 'wordpress' => (bool) $wp ] );
+	}
+
+	public function ajax_ftp_upload() {
+		$this->guard();
+		$this->release_session();
+		if ( ! $this->load( $_POST['job'] ?? '' ) ) { // phpcs:ignore
+			wp_send_json_error( 'کار نامعتبر است یا منقضی شده؛ دوباره خروجی بگیرید.' );
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors
+		@set_time_limit( 120 );
+		$c = $this->ftp_params();
+		if ( is_wp_error( $c ) ) {
+			wp_send_json_error( $c->get_error_message() );
+		}
+		$conn = $this->ftp_open( $c );
+		if ( is_wp_error( $conn ) ) {
+			wp_send_json_error( $conn->get_error_message() );
+		}
+
+		$stf = $this->job_dir . '/ftp-state.json';
+		$sig = md5( $c['host'] . '|' . $c['user'] . '|' . $c['dir'] );
+		$sf  = is_file( $stf ) ? json_decode( (string) file_get_contents( $stf ), true ) : null;
+		if ( ! empty( $_POST['reset'] ) || ! is_array( $sf ) || ( $sf['sig'] ?? '' ) !== $sig ) { // phpcs:ignore
+			if ( empty( $_POST['force'] ) && $this->ftp_exists( $conn, rtrim( $c['dir'], '/' ) . '/wp-config.php' ) ) { // phpcs:ignore
+				@ftp_close( $conn ); // phpcs:ignore
+				wp_send_json_error( [ 'code' => 'wp_present', 'message' => 'در پوشه‌ی «' . $c['dir'] . '» یک وردپرس نصب است. آپلود، فایل‌های هم‌نام (مثل index.html و .htaccess) را جایگزین می‌کند و سایت فعلی را عوض می‌کند.' ] );
+			}
+			$sf = [ 'sig' => $sig, 'files' => $this->ftp_file_list(), 'pos' => 0, 'mk' => [], 'errors' => 0, 'skipped' => [] ];
+		}
+
+		$t0   = microtime( true );
+		$msgs = [];
+		$n    = count( $sf['files'] );
+		while ( $sf['pos'] < $n && ( ! $msgs || ( microtime( true ) - $t0 ) < $this->budget() ) ) {
+			$rel    = $sf['files'][ $sf['pos'] ];
+			$remote = rtrim( $c['dir'], '/' ) . '/' . $rel;
+			if ( 'backend/config.php' === $rel && $this->ftp_exists( $conn, $remote ) ) {
+				// Never replace an existing config: it holds the admin password hash and the order file names.
+				$sf['skipped'][] = $rel;
+				$msgs[]          = '• ' . $rel . ' (از قبل روی هاست بود؛ دست‌نخورده ماند)';
+			} else {
+				$d = dirname( $remote );
+				if ( ! in_array( $d, $sf['mk'], true ) ) {
+					$this->ftp_ensure_dir( $conn, $d );
+					$sf['mk'][] = $d;
+				}
+				if ( @ftp_put( $conn, $remote, $this->out . '/' . $rel, FTP_BINARY ) ) { // phpcs:ignore
+					$msgs[] = '✓ ' . $rel;
+				} else {
+					$sf['errors']++;
+					$msgs[] = '✗ ' . $rel . ' — آپلود نشد';
+				}
+			}
+			$sf['pos']++;
+		}
+		@ftp_close( $conn ); // phpcs:ignore
+		file_put_contents( $stf, wp_json_encode( $sf, JSON_UNESCAPED_UNICODE ) );
+		wp_send_json_success( [
+			'done'     => $sf['pos'],
+			'total'    => $n,
+			'finished' => $sf['pos'] >= $n,
+			'errors'   => $sf['errors'],
+			'skipped'  => $sf['skipped'],
+			'msgs'     => $msgs,
 		] );
 	}
 
@@ -657,8 +1144,7 @@ final class PTS_Plugin {
 		header( 'Content-Disposition: attachment; filename="' . $name . '"' );
 		header( 'Content-Length: ' . filesize( $zip ) );
 		readfile( $zip );
-		$this->rrmdir( $this->job_dir );
-		exit;
+		exit; // the job folder stays (re-download / FTP upload) until the 24h cleanup
 	}
 
 	/* ================================================================== *
@@ -684,7 +1170,7 @@ final class PTS_Plugin {
 		}
 	}
 
-	private function load( $job ) {
+	private function load( $job, $system = false ) {
 		$job = preg_replace( '~[^A-Za-z0-9]~', '', (string) wp_unslash( $job ) );
 		if ( 16 !== strlen( $job ) ) {
 			return false;
@@ -695,7 +1181,7 @@ final class PTS_Plugin {
 			return false;
 		}
 		$st = json_decode( (string) file_get_contents( $file ), true );
-		if ( ! is_array( $st ) || (int) ( $st['user'] ?? 0 ) !== get_current_user_id() ) {
+		if ( ! is_array( $st ) || ( ! $system && (int) ( $st['user'] ?? 0 ) !== get_current_user_id() ) ) {
 			return false;
 		}
 		$this->job     = $job;
@@ -721,6 +1207,39 @@ final class PTS_Plugin {
 	/* ================================================================== *
 	 * Page list
 	 * ================================================================== */
+
+	/** Which multilingual plugin is active ('polylang', 'wpml' or ''). */
+	private function ml_plugin() {
+		if ( function_exists( 'pll_languages_list' ) ) {
+			return 'polylang';
+		}
+		if ( defined( 'ICL_SITEPRESS_VERSION' ) || class_exists( 'SitePress' ) ) {
+			return 'wpml';
+		}
+		return '';
+	}
+
+	/** Home URL of every language (excluding nothing; duplicates are removed by the caller). */
+	private function ml_homes() {
+		$out = [];
+		if ( 'polylang' === $this->ml_plugin() && function_exists( 'pll_home_url' ) ) {
+			foreach ( (array) pll_languages_list( [ 'fields' => 'slug' ] ) as $code ) {
+				$u = pll_home_url( $code );
+				if ( $u ) {
+					$out[] = $u;
+				}
+			}
+		} elseif ( 'wpml' === $this->ml_plugin() ) {
+			$langs = apply_filters( 'wpml_active_languages', null, [ 'skip_missing' => 0 ] );
+			foreach ( is_array( $langs ) ? array_keys( $langs ) : [] as $code ) {
+				$u = apply_filters( 'wpml_permalink', home_url( '/' ), $code );
+				if ( $u ) {
+					$out[] = $u;
+				}
+			}
+		}
+		return $out;
+	}
 
 	private function collect_pages( array $types, array $ids, $with_home ) {
 		$pages = [];
@@ -749,11 +1268,26 @@ final class PTS_Plugin {
 			$shop     = (int) wc_get_page_id( 'shop' );
 		}
 
-		if ( $with_home ) {
+		$ml      = ! empty( $this->opt['multilang'] ) ? $this->ml_plugin() : '';
+		$ml_args = [];
+		$ml_prev = '';
+		if ( '' !== $ml ) {
+			$ml_args = 'polylang' === $ml ? [ 'suppress_filters' => true, 'lang' => '' ] : [ 'suppress_filters' => true ];
+			if ( 'wpml' === $ml ) {
+				$ml_prev = (string) apply_filters( 'wpml_current_language', null );
+				do_action( 'wpml_switch_language', 'all' ); // see posts and terms of every language
+			}
+			foreach ( $this->ml_homes() as $u ) {
+				$add( $u );
+			}
+		}
+		if ( $with_home && '' === $ml ) {
 			$add( home_url( '/' ) );
+		} elseif ( $with_home ) {
+			$add( home_url( '/' ) ); // the default language home (a language home may equal it)
 		}
 		if ( $ids ) {
-			$posts = get_posts( [
+			$posts = get_posts( $ml_args + [
 				'post_type'   => 'any',
 				'post__in'    => $ids,
 				'post_status' => [ 'publish', 'draft', 'private', 'pending', 'future' ],
@@ -761,7 +1295,7 @@ final class PTS_Plugin {
 				'orderby'     => 'post__in',
 			] );
 		} elseif ( $types ) {
-			$posts = get_posts( [
+			$posts = get_posts( $ml_args + [
 				'post_type'    => $types,
 				'post_status'  => 'publish',
 				'numberposts'  => -1,
@@ -795,7 +1329,7 @@ final class PTS_Plugin {
 		if ( ! empty( $this->opt['archives'] ) ) {
 			$tax = array_diff( array_keys( get_taxonomies( [ 'public' => true ] ) ), [ 'post_format' ] );
 			if ( $tax ) {
-				$terms = get_terms( [ 'taxonomy' => array_values( $tax ), 'hide_empty' => true ] );
+				$terms = get_terms( $ml_args + [ 'taxonomy' => array_values( $tax ), 'hide_empty' => true ] );
 				if ( ! is_wp_error( $terms ) ) {
 					foreach ( $terms as $t ) {
 						$link = get_term_link( $t );
@@ -809,6 +1343,9 @@ final class PTS_Plugin {
 		if ( ! empty( $this->opt['deploy'] ) ) {
 			// A themed 404 page for static hosts (not part of the link index).
 			$pages['404.html'] = [ 'url' => home_url( '/pts-404-' . wp_generate_password( 8, false, false ) . '/' ), 'out' => '404.html', 'role' => '404' ];
+		}
+		if ( 'wpml' === $ml && '' !== $ml_prev ) {
+			do_action( 'wpml_switch_language', $ml_prev );
 		}
 		return [ array_values( $pages ), $index ];
 	}
@@ -874,9 +1411,13 @@ final class PTS_Plugin {
 		$this->cur_out  = $page['out'];
 		$d              = dirname( $page['out'] );
 		$this->cur_dir  = '.' === $d ? '' : $d;
+		$this->cur_lang = '';
 
 		$is404 = '404' === ( $page['role'] ?? '' );
 		$raw   = $this->fetch_page( $page['url'], 30, $is404 );
+		if ( ! is_wp_error( $raw ) && preg_match( '#<html[^>]*\slang=["\']([a-zA-Z]{2})#i', $raw, $lm ) ) {
+			$this->cur_lang = strtolower( $lm[1] );
+		}
 		if ( is_wp_error( $raw ) ) {
 			if ( $is404 ) {
 				return true; // optional page: the theme did not return a real 404
@@ -1042,7 +1583,7 @@ final class PTS_Plugin {
 		if ( empty( $this->opt['index_html'] ) ) {
 			$href = preg_replace( '~(^|/)index\.html$~', '$1', $href );
 		}
-		$this->st['search'][] = [ 't' => $title, 'u' => $href, 'x' => mb_substr( $text, 0, 3000 ) ];
+		$this->st['search'][] = [ 't' => $title, 'u' => $href, 'x' => mb_substr( $text, 0, 3000 ), 'l' => $this->cur_lang ];
 	}
 
 	/* ================================================================== *
@@ -1457,7 +1998,7 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 
 	private function inject_forms( $html ) {
 		$cd   = $this->cur_dir;
-		$lang = substr( (string) get_locale(), 0, 2 );
+		$lang = '' !== $this->cur_lang ? $this->cur_lang : substr( (string) get_locale(), 0, 2 );
 
 		return $this->rx(
 			'#(<form\b[^>]*>)(.*?)(</form>)#is',
@@ -1709,12 +2250,62 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 			$body = $this->min_css( $this->process_css( $body, $abs, dirname( $rel ) ) );
 		} elseif ( 'js' === $type ) {
 			$body = preg_replace( '~^\s*//[#@]\s*sourceMappingURL=.*$~m', '', $body ) ?? $body;
+		} elseif ( 'img' === $type && ! empty( $this->opt['optimize'] ) ) {
+			$body = $this->optimize_image( $body, strtolower( pathinfo( $rel, PATHINFO_EXTENSION ) ) );
 		}
 
 		$full = $this->out . '/' . $rel;
 		wp_mkdir_p( dirname( $full ) );
 		file_put_contents( $full, $body );
 		return '';
+	}
+
+	private function img_ok() {
+		return function_exists( 'wp_get_image_editor' )
+			&& ( ! function_exists( 'wp_image_editor_supports' ) || wp_image_editor_supports( [ 'mime_type' => 'image/jpeg' ] ) );
+	}
+
+	/** Re-compress a JPEG/PNG/WebP with WordPress' image editor; keep the result only if it is clearly smaller. */
+	private function optimize_image( $body, $ext ) {
+		if ( ! in_array( $ext, [ 'jpg', 'jpeg', 'png', 'webp' ], true ) || strlen( $body ) < 20480 ) {
+			return $body;
+		}
+		if ( 'webp' === $ext && false !== strpos( substr( $body, 0, 2048 ), 'ANIM' ) ) {
+			return $body; // animated WebP would lose its animation
+		}
+		if ( ! $this->img_ok() ) {
+			if ( empty( $this->st['img_note'] ) ) {
+				$this->st['img_note'] = true;
+				$this->log[]          = 'NOTE: image optimization skipped (no image library on this server)';
+			}
+			return $body;
+		}
+		$tag = wp_generate_password( 8, false, false );
+		$tmp = $this->job_dir . '/in-' . $tag . '.' . $ext;
+		$dst = $this->job_dir . '/out-' . $tag . '.' . $ext;
+		file_put_contents( $tmp, $body );
+		$out = $body;
+		$ed  = wp_get_image_editor( $tmp );
+		if ( ! is_wp_error( $ed ) ) {
+			$size = $ed->get_size();
+			if ( ! empty( $size['width'] ) && $size['width'] > 2560 ) {
+				$ed->resize( 2560, null, false );
+			}
+			$ed->set_quality( 82 );
+			$saved = $ed->save( $dst );
+			if ( ! is_wp_error( $saved ) && is_file( $dst ) ) {
+				$new = (string) file_get_contents( $dst );
+				if ( '' !== $new && strlen( $new ) < strlen( $body ) * 0.97 ) {
+					$out = $new;
+				}
+			}
+		}
+		@unlink( $tmp );
+		@unlink( $dst );
+		if ( strlen( $out ) < strlen( $body ) ) {
+			$this->st['img_saved'] = (int) ( $this->st['img_saved'] ?? 0 ) + ( strlen( $body ) - strlen( $out ) );
+		}
+		return $out;
 	}
 
 	private function asset_fail( $rel, $abs, $why ) {
@@ -1753,8 +2344,12 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 				'rate_window' => 600,
 				'lang'        => substr( (string) get_locale(), 0, 2 ),
 			];
-			$this->admin_pass  = wp_generate_password( 12, false, false );
-			$cfg['admin_hash'] = password_hash( $this->admin_pass, PASSWORD_DEFAULT );
+			if ( empty( $this->opt['no_admin'] ) ) {
+				$this->admin_pass  = wp_generate_password( 12, false, false );
+				$cfg['admin_hash'] = password_hash( $this->admin_pass, PASSWORD_DEFAULT );
+			} else {
+				$cfg['admin_hash'] = ''; // scheduled backups have no admin password to show to anyone
+			}
 			if ( $shop ) {
 				$cfg['orders_file']       = 'orders-' . wp_generate_password( 24, false, false ) . '.jsonl';
 				$cfg['currency']          = (string) get_woocommerce_currency();
@@ -1821,6 +2416,7 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 			'Products in catalog: ' . (int) ( $this->st['products'] ?? 0 ),
 			'Search entries: ' . count( $this->st['search'] ),
 			'Minify saved bytes: ' . (int) ( $this->st['saved'] ?? 0 ),
+			'Image optimization saved bytes: ' . (int) ( $this->st['img_saved'] ?? 0 ),
 			'',
 		];
 		$report = array_merge( $report, $this->log ? $this->log : [ 'No errors.' ] );
@@ -1996,5 +2592,10 @@ Header set Referrer-Policy \"strict-origin-when-cross-origin\"
 		rmdir( $dir );
 	}
 }
+
+register_deactivation_hook( __FILE__, function () {
+	wp_clear_scheduled_hook( 'pts_cron_start' );
+	wp_clear_scheduled_hook( 'pts_cron_step' );
+} );
 
 PTS_Plugin::init();
